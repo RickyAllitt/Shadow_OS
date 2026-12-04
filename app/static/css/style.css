@@ -8,8 +8,16 @@
     padding: 0;
 }
 
+/* The root (not just <body>) is dark: iOS Safari tints the status bar and overscroll areas
+   from it, and the installed app draws behind the status bar (viewport-fit=cover). */
+html {
+    background-color: #05080c;
+    color-scheme: dark;
+}
+
 body {
     background-color: var(--color-bg-dark);
+    padding-bottom: env(safe-area-inset-bottom, 0);
     color: var(--color-text-main);
     font-family: var(--font-body);
     min-height: 100vh;
@@ -775,7 +783,12 @@ body.glitch-theme b {
     top: 0;
     z-index: var(--z-nav);
     width: 100%;
-    background: rgba(5, 8, 12, 0.92);
+    /* Installed app: extend the bar under the iPhone status bar / notch instead of leaving a gap */
+    padding-top: env(safe-area-inset-top, 0);
+    padding-left: env(safe-area-inset-left, 0);
+    padding-right: env(safe-area-inset-right, 0);
+    box-sizing: border-box;
+    background: #05080c;
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--color-primary-dim);
 }

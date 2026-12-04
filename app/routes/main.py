@@ -1678,8 +1678,8 @@ def web_manifest():
         'start_url': '/',
         'scope': '/',
         'display': 'standalone',
-        'background_color': '#050505',
-        'theme_color': '#050505',
+        'background_color': '#05080c',
+        'theme_color': '#05080c',
         'icons': [icon('icon-192.png', 192), icon('icon-512.png', 512), icon('maskable-512.png', 512, 'maskable')],
         'shortcuts': [
             {'name': 'Focus', 'url': '/focus', 'icons': [icon('icon-192.png', 192)]},
