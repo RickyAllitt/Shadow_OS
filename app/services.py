@@ -898,7 +898,14 @@ def check_daily_reset(player):
         for quest in dailies:
             quest.is_completed = False
             quest.progress = 0 # Bug fix: Ensure progress bars are emptied
-            
+
+        # Sleep condition lasts for the game day it was logged for: Well Rested (+10% XP) and
+        # Tired (-50%) both wear off at the reset. A day with no sleep log ends the sleep streak.
+        closed_day = player.last_daily_reset.astimezone(tz).date()
+        if player.last_sleep_log_date != closed_day:
+            player.sleep_streak = 0
+        player.condition = CONDITION_NORMAL
+
         # Move last_daily_reset forward by 1 day
         player.last_daily_reset += timedelta(days=1)
         reset_occurred = True

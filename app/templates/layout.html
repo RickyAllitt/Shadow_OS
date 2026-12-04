@@ -41,6 +41,7 @@
     {% if current_user.is_authenticated %}
     {% set nav_links = [
         ('main.dashboard', 'Dashboard'),
+        ('main.goals_page', 'Goals'),
         ('main.focus_mode', 'Focus'),
         ('main.calendar_view', 'Calendar'),
         ('main.shop', 'Shop'),
@@ -305,10 +306,13 @@
                 <p class="guide-h-recovery">RECOVERY & SLEEP</p>
                 <p>• The system monitors your physical condition.</p>
                 <ul class="guide-list">
-                    <li><strong>Well Rested:</strong> Log 7.5+ hours of sleep to gain a 1.1x (+10%) XP multiplier.</li>
+                    <li><strong>Well Rested:</strong> Log 7.5+ hours of sleep for a 1.1x (+10%) XP multiplier for that day.</li>
                     <li><strong>Normal:</strong> 6 to 7.5 hours. No modifier.</li>
                     <li><strong>Tired:</strong> Sleeping less than 6 hours breaks your sleep streak and applies a
-                        0.5x (-50%) XP multiplier until you log a better night.</li>
+                        0.5x (-50%) XP multiplier for that day.</li>
+                    <li>Conditions wear off at the 1:00 AM reset, so log each night. A day without a sleep log
+                        also ends your sleep streak. Sleep never changes your Vitality stat: it feeds the
+                        <strong>VIT Life Balance</strong> score instead.</li>
                     <li>Use the <em>Elixir of Life</em> from the shop to cure fatigue instantly.</li>
                 </ul>
 

@@ -1006,6 +1006,70 @@ def ascend():
     return redirect(url_for('main.dashboard') if ok else url_for('main.roadmap'))
 
 
+@bp.route('/goals')
+@login_required
+def goals_page():
+    from app import goals
+    from app.kpi import AREA_NAMES, format_amount
+    from app.models import Goal
+    from app.services import get_latest_daily_reset_time, player_tz
+    today = get_latest_daily_reset_time(tz=player_tz(current_user)).date()
+    active = current_user.goals.filter_by(status='active').order_by(
+        Goal.deadline.is_(None), Goal.deadline, Goal.created_at).all()
+    achieved = current_user.goals.filter_by(status='achieved').order_by(Goal.achieved_at.desc()).all()
+    return render_template('goals.html', active=active, achieved=achieved, areas=AREA_NAMES,
+                           pace={g.id: goals.pace(g, today) for g in active}, fmt=format_amount,
+                           max_active=goals.MAX_ACTIVE_GOALS, today=today)
+
+
+def _goal_action(action, *args):
+    ok, msg = action(current_user, *args)
+    flash(msg, ("system_popup" if 'ACHIEVED' in msg else "success") if ok else "error")
+    return redirect(url_for('main.goals_page'))
+
+
+@bp.route('/goals/add', methods=['POST'])
+@login_required
+def add_goal():
+    from app import goals
+    return _goal_action(goals.create, request.form)
+
+
+@bp.route('/goals/<int:goal_id>/edit', methods=['POST'])
+@login_required
+def edit_goal(goal_id):
+    from app import goals
+    return _goal_action(goals.edit, goal_id, request.form)
+
+
+@bp.route('/goals/<int:goal_id>/progress', methods=['POST'])
+@login_required
+def goal_progress(goal_id):
+    from app import goals
+    return _goal_action(goals.update_progress, goal_id, request.form)
+
+
+@bp.route('/goals/<int:goal_id>/achieve', methods=['POST'])
+@login_required
+def achieve_goal(goal_id):
+    from app import goals
+    return _goal_action(goals.achieve, goal_id)
+
+
+@bp.route('/goals/<int:goal_id>/reopen', methods=['POST'])
+@login_required
+def reopen_goal(goal_id):
+    from app import goals
+    return _goal_action(goals.reopen, goal_id)
+
+
+@bp.route('/goals/<int:goal_id>/delete', methods=['POST'])
+@login_required
+def delete_goal(goal_id):
+    from app import goals
+    return _goal_action(goals.delete, goal_id)
+
+
 @bp.route('/roadmap')
 @login_required
 def roadmap():

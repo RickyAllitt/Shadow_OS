@@ -1,0 +1,147 @@
+{% extends "layout.html" %}
+
+{% macro goal_fields(g=None) %}
+<label>Goal <input type="text" name="title" maxlength="100" required placeholder="Run a half marathon"
+        value="{{ g.title if g }}"></label>
+<label>Description <textarea name="description" rows="3" maxlength="2000"
+        placeholder="Why it matters, what done looks like, the plan...">{{ g.description or '' if g }}</textarea></label>
+<div class="goal-form-row">
+    <label>Life area
+        <select name="area">
+            <option value="">None</option>
+            {% for code, name in areas.items() %}
+            <option value="{{ code }}" {{ 'selected' if g and g.area == code }}>{{ name }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>Deadline (optional) <input type="date" name="deadline" value="{{ g.deadline.isoformat() if g and g.deadline }}"></label>
+</div>
+<div class="goal-form-row">
+    <label>Target (optional) <input type="number" name="target" min="0" step="any" placeholder="21.1"
+            value="{{ fmt(g.target_value) if g and g.target_value }}"></label>
+    <label>Unit <input type="text" name="unit" maxlength="20" placeholder="km" value="{{ g.unit or '' if g }}"></label>
+    {% if not g %}<label>Starting at <input type="number" name="current" min="0" step="any" placeholder="0"></label>{% endif %}
+</div>
+<p class="goal-hint">With a target, progress is measured (e.g. 12 / 21.1 km) and the goal completes itself when you reach it.
+    Without one, you set the percentage yourself.</p>
+{% endmacro %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/goals.css') }}">
+
+<div class="goals-page">
+    <header class="goals-header">
+        <p class="goals-system">[ LONG-TERM OBJECTIVES ]</p>
+        <h1 class="goals-title">GOALS</h1>
+        <p class="goals-lead">The big things you're working towards. Goals never appear in your quest lists:
+            quests are what you do today, goals are where you're heading.</p>
+    </header>
+
+    <details class="goal-new" {{ 'open' if not active }}>
+        <summary>{{ icon('star') }} NEW GOAL</summary>
+        {% if active | length < max_active %}
+        <form action="{{ url_for('main.add_goal') }}" method="POST" class="goal-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {{ goal_fields() }}
+            <button type="submit" class="btn-goal">SET GOAL</button>
+        </form>
+        {% else %}
+        <p class="goal-hint">You have {{ max_active }} active goals. Achieve or delete one to add more.</p>
+        {% endif %}
+    </details>
+
+    <section>
+        <h2 class="goals-h2">ACTIVE ({{ active | length }})</h2>
+        {% for g in active %}
+        {% set p = pace[g.id] %}
+        <article class="goal-card{{ ' goal-' ~ p.state if p }}" id="goal-{{ g.id }}">
+            <div class="goal-top">
+                <h3 class="goal-name">{{ g.title }}</h3>
+                <div class="goal-tags">
+                    {% if g.area %}<span class="goal-area goal-area-{{ g.area | lower }}">{{ areas[g.area] }}</span>{% endif %}
+                    {% if p %}
+                    <span class="goal-due goal-due-{{ p.state }}">
+                        {{ icon('calendar') }}
+                        {% if p.state == 'overdue' %}Overdue by {{ -p.days_left }} day{{ 's' if p.days_left != -1 }}
+                        {% elif p.days_left == 0 %}Due today
+                        {% else %}{{ p.days_left }} day{{ 's' if p.days_left != 1 }} left{% endif %}
+                    </span>
+                    {% endif %}
+                </div>
+            </div>
+            {% if g.description %}<p class="goal-desc">{{ g.description }}</p>{% endif %}
+
+            <div class="goal-progress">
+                <div class="goal-bar" role="progressbar" aria-valuenow="{{ g.percent }}" aria-valuemin="0" aria-valuemax="100">
+                    <div class="goal-fill" style="width: {{ g.percent }}%;"></div>
+                    {% if p and p.state != 'overdue' %}<div class="goal-expected" style="left: {{ p.expected }}%;" title="Where you'd be at a steady pace ({{ p.expected }}%)"></div>{% endif %}
+                </div>
+                <div class="goal-numbers">
+                    <span>{% if g.is_measured %}{{ fmt(g.current_value or 0) }} / {{ fmt(g.target_value) }} {{ g.unit }}{% endif %}</span>
+                    <span class="goal-percent">{{ g.percent }}%{% if p %} · {{ 'on track' if p.state == 'on-track' else 'behind pace' if p.state == 'behind' else 'past deadline' }}{% endif %}</span>
+                </div>
+            </div>
+
+            <form action="{{ url_for('main.goal_progress', goal_id=g.id) }}" method="POST" class="goal-update">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% if g.is_measured %}
+                <label>Now at <input type="number" name="value" min="0" step="any" value="{{ fmt(g.current_value or 0) }}" required> {{ g.unit }}</label>
+                {% else %}
+                <label>Progress <input type="range" name="percent" min="0" max="100" step="5" value="{{ g.progress or 0 }}"
+                        oninput="this.nextElementSibling.textContent = this.value + '%'"> <output>{{ g.progress or 0 }}%</output></label>
+                {% endif %}
+                <button type="submit" class="btn-goal-small">SAVE</button>
+            </form>
+
+            <div class="goal-actions">
+                <form action="{{ url_for('main.achieve_goal', goal_id=g.id) }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn-goal-small btn-goal-achieve">{{ icon('check') }} ACHIEVED</button>
+                </form>
+                <details class="goal-edit">
+                    <summary class="btn-goal-small">{{ icon('pencil') }} EDIT</summary>
+                    <form action="{{ url_for('main.edit_goal', goal_id=g.id) }}" method="POST" class="goal-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        {{ goal_fields(g) }}
+                        <button type="submit" class="btn-goal">SAVE CHANGES</button>
+                    </form>
+                </details>
+                <form action="{{ url_for('main.delete_goal', goal_id=g.id) }}" method="POST"
+                    onsubmit="return confirm('Delete this goal? This cannot be undone.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn-goal-small btn-goal-delete" aria-label="Delete goal">{{ icon('x') }}</button>
+                </form>
+            </div>
+        </article>
+        {% else %}
+        <p class="goals-empty">No goals yet. What do you want to have achieved a year from now?</p>
+        {% endfor %}
+    </section>
+
+    {% if achieved %}
+    <section>
+        <h2 class="goals-h2">{{ icon('trophy') }} ACHIEVED ({{ achieved | length }})</h2>
+        {% for g in achieved %}
+        <article class="goal-card goal-done">
+            <div class="goal-top">
+                <h3 class="goal-name">{{ icon('check') }} {{ g.title }}</h3>
+                <span class="goal-due">{{ g.achieved_at | game_time('%d %b %Y') }}</span>
+            </div>
+            {% if g.description %}<p class="goal-desc">{{ g.description }}</p>{% endif %}
+            <div class="goal-actions">
+                <form action="{{ url_for('main.reopen_goal', goal_id=g.id) }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn-goal-small">REOPEN</button>
+                </form>
+                <form action="{{ url_for('main.delete_goal', goal_id=g.id) }}" method="POST"
+                    onsubmit="return confirm('Delete this goal? This cannot be undone.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn-goal-small btn-goal-delete" aria-label="Delete goal">{{ icon('x') }}</button>
+                </form>
+            </div>
+        </article>
+        {% endfor %}
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

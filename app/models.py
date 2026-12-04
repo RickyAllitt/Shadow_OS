@@ -435,3 +435,37 @@ class Gate(db.Model):
     finished_at = db.Column(db.DateTime, nullable=True)
 
     player = db.relationship('Player', backref=db.backref('gates', lazy='dynamic', cascade="all, delete-orphan"))
+
+
+class Goal(db.Model):
+    """
+    A long-term goal (Goals tab). Kept apart from quests: it never shows up in the task lists.
+    Progress is either measured (current_value / target_value in a unit) or a manual percentage.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
+    title = db.Column(db.String(100), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    area = db.Column(db.String(3), nullable=True)            # optional life area: STR/INT/AGI/VIT/SNS
+    target_value = db.Column(db.Float, nullable=True)        # measured goals, e.g. 5000
+    current_value = db.Column(db.Float, default=0)
+    unit = db.Column(db.String(20), nullable=True)           # e.g. "EUR", "km", "books"
+    progress = db.Column(db.Integer, default=0)              # manual goals: 0-100
+    deadline = db.Column(db.Date, nullable=True)
+    status = db.Column(db.String(12), nullable=False, default='active')   # active | achieved
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    achieved_at = db.Column(db.DateTime, nullable=True)
+
+    player = db.relationship('Player', backref=db.backref('goals', lazy='dynamic', cascade="all, delete-orphan"))
+
+    @property
+    def is_measured(self):
+        return bool(self.target_value and self.target_value > 0)
+
+    @property
+    def percent(self):
+        if self.status == 'achieved':
+            return 100
+        if self.is_measured:
+            return max(0, min(100, int((self.current_value or 0) / self.target_value * 100)))
+        return max(0, min(100, self.progress or 0))
