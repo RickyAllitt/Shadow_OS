@@ -1,3 +1,4 @@
+import pytest
 from .utils import one_reset_ago
 """Service-layer rules not covered elsewhere: vacation, penalties, push, scheduled jobs, equipment, progression."""
 from datetime import datetime, timedelta, timezone
@@ -147,29 +148,64 @@ def _sub(p, endpoint='https://push.example/1'):
     return s
 
 
-def test_push_requires_key_and_subscriptions(app, monkeypatch):
+def _vapid_keys():
+    """A real key pair: (raw base64url private key, base64url public key)."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from py_vapid import Vapid, b64urlencode
+    v = Vapid(); v.generate_keys()
+    priv = b64urlencode(v.private_key.private_numbers().private_value.to_bytes(32, 'big'))
+    pub = b64urlencode(v.public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+    return priv, pub, v
+
+
+@pytest.fixture
+def vapid_env(monkeypatch):
+    priv, pub, v = _vapid_keys()
+    monkeypatch.setenv('VAPID_PRIVATE_KEY', priv)
+    monkeypatch.delenv('VAPID_PUBLIC_KEY', raising=False)
+    return priv, pub, v
+
+
+def test_push_requires_key_and_subscriptions(app, monkeypatch, vapid_env):
     p = player()
     monkeypatch.delenv('VAPID_PRIVATE_KEY', raising=False)
     with patch('app.services.webpush') as wp:
-        S.trigger_push_notification(p.id, 'T', 'M')
-        monkeypatch.setenv('VAPID_PRIVATE_KEY', 'priv')
-        S.trigger_push_notification(p.id, 'T', 'M')  # no subscriptions
+        r = S.trigger_push_notification(p.id, 'T', 'M')
+        assert r['sent'] == 0 and 'not configured' in r['errors'][0]
+        monkeypatch.setenv('VAPID_PRIVATE_KEY', vapid_env[0])
+        assert S.trigger_push_notification(p.id, 'T', 'M') == {'devices': 0, 'sent': 0, 'errors': []}
+        monkeypatch.setenv('VAPID_PRIVATE_KEY', 'not-a-key')
+        assert S.trigger_push_notification(p.id, 'T', 'M')['errors']
         assert not wp.called
 
 
-def test_push_success_sends_payload(app, monkeypatch):
-    monkeypatch.setenv('VAPID_PRIVATE_KEY', 'priv')
+def test_vapid_public_key_is_derived_from_private_key(app, monkeypatch, vapid_env):
+    priv, pub, v = vapid_env
+    assert S.vapid_public_key() == pub
+    monkeypatch.setenv('VAPID_PUBLIC_KEY', 'someOtherKey')   # mismatch: the derived key still wins
+    assert S.vapid_public_key() == pub
+    monkeypatch.setenv('VAPID_PRIVATE_KEY', v.private_pem().decode())   # PEM works too
+    assert S.vapid_public_key() == pub
+    monkeypatch.setenv('VAPID_PRIVATE_KEY', v.private_pem().decode().replace('\n', '\\n'))  # one-line env var
+    assert S.vapid_public_key() == pub
+    monkeypatch.delenv('VAPID_PRIVATE_KEY')
+    assert S.vapid_public_key() is None
+
+
+def test_push_success_sends_payload(app, vapid_env, monkeypatch):
+    monkeypatch.setenv('VAPID_SUBJECT', 'mailto:me@example.com')
     p = player(); _sub(p)
     with patch('app.services.webpush') as wp:
-        S.trigger_push_notification(p.id, 'Title', 'Body', url='/x')
+        r = S.trigger_push_notification(p.id, 'Title', 'Body', url='/x')
+    assert r == {'devices': 1, 'sent': 1, 'errors': []}
     kwargs = wp.call_args.kwargs
     assert kwargs['subscription_info']['endpoint'] == 'https://push.example/1'
     assert '"title": "Title"' in kwargs['data'] and kwargs['ttl'] == 86400
+    assert kwargs['vapid_claims'] == {'sub': 'mailto:me@example.com'}
     assert Notification.query.count() == 0
 
 
-def test_push_gone_subscription_removed_and_errors_logged(app, monkeypatch):
-    monkeypatch.setenv('VAPID_PRIVATE_KEY', 'priv')
+def test_push_gone_subscription_removed_and_errors_logged(app, vapid_env):
     p = player(); _sub(p, 'https://push.example/gone'); _sub(p, 'https://push.example/broken')
 
     def fake(subscription_info, **kw):
@@ -178,10 +214,11 @@ def test_push_gone_subscription_removed_and_errors_logged(app, monkeypatch):
         raise RuntimeError('network down')
 
     with patch('app.services.webpush', side_effect=fake):
-        S.trigger_push_notification(p.id, 'T', 'M')
+        r = S.trigger_push_notification(p.id, 'T', 'M')
+    assert r['sent'] == 0 and r['errors'] == ['push.example: 410', 'unexpected: RuntimeError']
     assert [s.endpoint for s in PushSubscription.query] == ['https://push.example/broken']
     log = Notification.query.one().message
-    assert 'Push FAILED [410]' in log and 'network down' in log
+    assert 'push.example: 410' in log and 'RuntimeError' in log
 
 
 # --- scheduled jobs ---

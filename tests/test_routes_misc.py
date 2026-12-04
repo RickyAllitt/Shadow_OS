@@ -162,6 +162,11 @@ def test_push_subscribe_and_rebind(auth_client, app, csrf_token):
     auth_client.post('/api/notifications/subscribe', json=SUB, headers=hdr(csrf_token))
     db.session.expire_all()
     assert PushSubscription.query.one().player_id == me().id
+    # The browser re-subscribed with fresh keys: they replace the stored ones
+    fresh = {**SUB, 'keys': {'p256dh': 'new-p256dh', 'auth': 'new-auth'}}
+    auth_client.post('/api/notifications/subscribe', json=fresh, headers=hdr(csrf_token))
+    db.session.expire_all()
+    assert (PushSubscription.query.one().p256dh, PushSubscription.query.one().auth) == ('new-p256dh', 'new-auth')
 
 
 def test_push_unsubscribe(auth_client, app, csrf_token):
@@ -185,8 +190,43 @@ def test_service_worker_and_vapid_key(client, monkeypatch):
     r = client.get('/service-worker.js')
     assert r.status_code == 200 and r.mimetype == 'application/javascript'
     r.close()
-    monkeypatch.setenv('VAPID_PUBLIC_KEY', 'PUBKEY')
-    assert client.get('/api/vapid_public_key').get_json() == {'public_key': 'PUBKEY'}
+    monkeypatch.delenv('VAPID_PRIVATE_KEY', raising=False)
+    r = client.get('/api/vapid_public_key')
+    assert r.status_code == 503 and 'not configured' in r.get_json()['error']
+    from .test_services_extra import _vapid_keys
+    priv, pub, _ = _vapid_keys()
+    monkeypatch.setenv('VAPID_PRIVATE_KEY', priv)
+    monkeypatch.setenv('VAPID_PUBLIC_KEY', 'stale-key')
+    assert client.get('/api/vapid_public_key').get_json() == {'public_key': pub}
+
+
+def test_push_test_route(auth_client, app, csrf_token, monkeypatch):
+    from unittest.mock import patch
+    from .test_services_extra import _vapid_keys
+    monkeypatch.setenv('VAPID_PRIVATE_KEY', _vapid_keys()[0])
+    post = lambda: auth_client.post('/api/notifications/test', headers={'X-CSRFToken': csrf_token})
+    r = post()
+    assert r.status_code == 404 and r.get_json()['devices'] == 0
+    me = Player.query.filter_by(name='AuthUser').first()
+    db.session.add(PushSubscription(player_id=me.id, endpoint='https://fcm.googleapis.com/x', p256dh='k', auth='a'))
+    db.session.commit()
+    with patch('app.services.webpush') as wp:
+        r = post()
+    assert r.status_code == 200 and r.get_json()['sent'] == 1
+    assert 'Notifications are working' in wp.call_args.kwargs['data']
+    from pywebpush import WebPushException
+    from types import SimpleNamespace
+    with patch('app.services.webpush', side_effect=WebPushException('x', response=SimpleNamespace(status_code=403))):
+        r = post()
+    assert r.status_code == 502 and r.get_json()['errors'] == ['fcm.googleapis.com: 403']
+    from app.models import Notification
+    assert Notification.query.count() == 0  # test sends don't spam the inbox
+
+
+def test_settings_has_push_controls(auth_client):
+    page = auth_client.get('/').data.decode()
+    assert 'id="btnTestNotifications"' in page and 'id="notifyHelp"' in page and 'js/push.js' in page
+    assert 'subscribeUser' not in page
 
 
 # --- settings & sleep ---

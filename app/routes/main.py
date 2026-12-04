@@ -1636,7 +1636,21 @@ def offline():
 
 @bp.route('/api/vapid_public_key')
 def vapid_public_key():
-    return jsonify({'public_key': os.getenv('VAPID_PUBLIC_KEY')})
+    from app.services import vapid_public_key as server_key
+    key = server_key()
+    if not key:
+        return jsonify({'error': 'Push notifications are not configured on the server.'}), 503
+    return jsonify({'public_key': key})
+
+
+@bp.route('/api/notifications/test', methods=['POST'])
+@login_required
+def test_push():
+    """Send a test push to every device this player has enabled, and report what happened."""
+    from app.services import trigger_push_notification
+    result = trigger_push_notification(current_user.id, "SYSTEM TEST",
+                                       "Notifications are working on this device.", log_failures=False)
+    return jsonify(result), (200 if result['sent'] else 502 if result['devices'] else 404)
 
 
 @bp.route('/api/notifications/subscribe', methods=['POST'])
@@ -1656,10 +1670,9 @@ def subscribe_push():
     existing_sub = PushSubscription.query.filter_by(endpoint=endpoint).first()
     
     if existing_sub:
-        # Update user binding if device transferred
-        if existing_sub.player_id != current_user.id:
-            existing_sub.player_id = current_user.id
-            db.session.commit()
+        # Same device: keep its keys current and bind it to whoever is logged in now
+        existing_sub.player_id, existing_sub.p256dh, existing_sub.auth = current_user.id, p256dh, auth
+        db.session.commit()
     else:
         new_sub = PushSubscription(
             player_id=current_user.id,

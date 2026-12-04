@@ -1,6 +1,6 @@
 // Shadow OS Service Worker: offline fallback + Web Push
 
-const CACHE = 'shadow-os-v1';
+const CACHE = 'shadow-os-v2';
 const OFFLINE_URL = '/offline';
 const PRECACHE = [OFFLINE_URL, '/static/icons/icon-192.png'];
 
@@ -23,7 +23,14 @@ self.addEventListener('fetch', event => {
 });
 
 self.addEventListener('push', function (event) {
-    if (event.data) {
+    // Every push must show a notification: Safari/iOS revoke the subscription after silent pushes.
+    if (!event.data) {
+        event.waitUntil(self.registration.showNotification('SHADOW OS', {
+            body: 'You have a new System message.', icon: '/static/icons/icon-192.png', data: { url: '/' }
+        }));
+        return;
+    }
+    {
         try {
             const data = event.data.json();
 

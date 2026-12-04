@@ -253,68 +253,90 @@ import json
 from pywebpush import webpush, WebPushException
 from app.models import PushSubscription
 
-def trigger_push_notification(player_id, title, message, url="/"):
+def _vapid():
+    """The server's VAPID signing key (raw base64url, DER or PEM in VAPID_PRIVATE_KEY), or None."""
+    from py_vapid import Vapid
+    key = (os.getenv("VAPID_PRIVATE_KEY") or "").strip().strip('"').strip("'")
+    if not key:
+        return None
+    try:
+        if "BEGIN" in key:
+            return Vapid.from_pem(key.replace("\\n", "\n").encode())
+        return Vapid.from_string(private_key=key)
+    except Exception as exc:
+        print(f">> Web Push Error: VAPID_PRIVATE_KEY could not be read ({exc.__class__.__name__}).")
+        return None
+
+
+def vapid_public_key():
+    """
+    Public key browsers must subscribe with. Derived from the private key, so it always matches what
+    the server signs with (a mismatched VAPID_PUBLIC_KEY makes every push fail with 401/403).
+    """
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from py_vapid import b64urlencode
+    vapid = _vapid()
+    if vapid is None:
+        return None
+    derived = b64urlencode(vapid.public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+    configured = (os.getenv("VAPID_PUBLIC_KEY") or "").strip()
+    if configured and configured.rstrip("=") != derived:
+        print(">> Web Push Warning: VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY; using the derived key.")
+    return derived
+
+
+def trigger_push_notification(player_id, title, message, url="/", log_failures=True):
     """
     Sends a Web Push Notification to all devices registered by the player.
-    Logs failures to the Notification table for live debugging.
+    Returns {'devices', 'sent', 'errors'}; failures are also logged to the player's inbox.
     """
     from app.models import PushSubscription, Notification
-    
-    vapid_private_key = os.getenv("VAPID_PRIVATE_KEY")
 
-    if not vapid_private_key:
+    result = {'devices': 0, 'sent': 0, 'errors': []}
+    vapid = _vapid()
+    if vapid is None:
         print(">> Web Push Error: VAPID_PRIVATE_KEY not configured.")
-        return
+        result['errors'].append("Push is not configured on the server (VAPID_PRIVATE_KEY).")
+        return result
 
     subscriptions = PushSubscription.query.filter_by(player_id=player_id).all()
+    result['devices'] = len(subscriptions)
     if not subscriptions:
-        return
+        return result
 
-    payload = json.dumps({
-        "title": title,
-        "message": message,
-        "url": url
-    })
+    payload = json.dumps({"title": title, "message": message, "url": url})
+    subject = os.getenv("VAPID_SUBJECT") or "mailto:admin@shadow-os.onrender.com"
 
-    log_msgs = []
     for sub in subscriptions:
         try:
             webpush(
-                subscription_info={
-                    "endpoint": sub.endpoint,
-                    "keys": {
-                        "p256dh": sub.p256dh,
-                        "auth": sub.auth
-                    }
-                },
+                subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}},
                 data=payload,
-                vapid_private_key=vapid_private_key,
-                vapid_claims={"sub": "mailto:admin@shadow-os.onrender.com"},
-                ttl=86400
+                vapid_private_key=vapid,
+                vapid_claims={"sub": subject},
+                ttl=86400,
             )
-            # Success - intentionally not logging to avoid user spam
+            result['sent'] += 1
         except WebPushException as ex:
-            error_status = getattr(ex.response, 'status_code', 'Unknown')
-            log_msgs.append(f"Push FAILED [{error_status}]: {str(ex)}")
+            status = getattr(ex.response, 'status_code', None)
+            service = sub.endpoint.split('/')[2] if sub.endpoint.count('/') >= 2 else 'push service'
+            result['errors'].append(f"{service}: {status or 'error'}")
             print(">> Web Push Failed!", ex)
-            # Remove expired subscription if the service reports it no longer valid (410 Gone or 404 Not Found)
-            if error_status in [410, 404]:
+            # The push service no longer knows this device (uninstalled, permission revoked, expired)
+            if status in (404, 410):
                 db.session.delete(sub)
                 db.session.commit()
         except Exception as e:
-            log_msgs.append(f"Push UNEXPECTED ERROR: {str(e)}")
+            result['errors'].append(f"unexpected: {e.__class__.__name__}")
             print(">> Unexpected Web Push Error:", e)
 
-    # Save all push attempts as a direct system log for the user to debug on mobile
-    if log_msgs:
-        debug_msg = " | ".join(log_msgs)
-        new_log = Notification(
+    if result['errors'] and log_failures:
+        db.session.add(Notification(
             player_id=player_id,
-            message=f"PUSH DEBUG: {debug_msg} -- Payload: {title}",
-            category="system_popup"
-        )
-        db.session.add(new_log)
+            message=f"PUSH DEBUG: {' | '.join(result['errors'])} -- Payload: {title}",
+            category="system_popup"))
         db.session.commit()
+    return result
 
 # --- LEVELLING ECONOMY ---
 # Gentle polynomial curve + fixed rewards: numbers stay readable (Lv 100 needs ~38k XP, not ~390 billion)

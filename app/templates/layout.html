@@ -163,9 +163,15 @@
                     XP debt. Turning it off ends your Hardcore streak.</p>
             </div>
 
-            <div class="u-flex u-justify-between u-align-center u-mb-20 u-padding-10 settings-row">
-                <span>System Notifications</span>
-                <button id="btnEnableNotifications" onclick="requestNotificationPermission()" class="btn-small btn-notify-toggle">ENABLE</button>
+            <div class="u-mb-20 u-padding-10 settings-row">
+                <div class="u-flex u-justify-between u-align-center u-gap-10">
+                    <span>System Notifications</span>
+                    <span class="u-flex u-gap-10">
+                        <button id="btnTestNotifications" onclick="sendTestNotification()" class="btn-small btn-notify-toggle" hidden>SEND TEST</button>
+                        <button id="btnEnableNotifications" onclick="requestNotificationPermission()" class="btn-small btn-notify-toggle">ENABLE</button>
+                    </span>
+                </div>
+                <p id="notifyHelp" class="hardcore-note" hidden></p>
             </div>
 
             <div class="u-text-center">
@@ -545,188 +551,9 @@
                 if (document.visibilityState === 'visible') checkNotifications();
             });
 
-            // --- WEB PUSH REGISTRATION ---
-            window.requestNotificationPermission = function () {
-                if (!('Notification' in window)) {
-                    SystemUI.toast("This browser does not support system notifications.", "warning");
-                    return;
-                }
-
-                Notification.requestPermission().then(function (permission) {
-                    if (permission === 'granted') {
-                        if ('serviceWorker' in navigator) {
-                            navigator.serviceWorker.ready.then(function (swReg) {
-                                subscribeUser(swReg, true).then(() => {
-                                    updateNotificationButton();
-                                }).catch(() => {
-                                    updateNotificationButton();
-                                });
-                            });
-                        }
-                    } else {
-                        updateNotificationButton();
-                    }
-                });
-            };
-
-            window.disableNotificationPermission = function () {
-                if ('serviceWorker' in navigator) {
-                    navigator.serviceWorker.ready.then(function (swReg) {
-                        swReg.pushManager.getSubscription().then(function (subscription) {
-                            if (subscription) {
-                                subscription.unsubscribe().then(function (successful) {
-                                    SystemUI.toast("Push notifications disabled on this device.", "success");
-                                    updateNotificationButton();
-
-                                    // Inform backend to drop endpoint
-                                    fetch('/api/notifications/unsubscribe', {
-                                        method: 'POST',
-                                        headers: {
-                                            'Content-Type': 'application/json',
-                                            'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
-                                        },
-                                        body: JSON.stringify({ endpoint: subscription.endpoint })
-                                    });
-                                }).catch(function (e) {
-                                    SystemUI.toast("Could not disable push notifications: " + e, "error");
-                                })
-                            } else {
-                                SystemUI.toast("No active push subscription found.", "info");
-                                updateNotificationButton();
-                            }
-                        })
-                    })
-                }
-            };
-
-            window.updateNotificationButton = function () {
-                const btn = document.getElementById('btnEnableNotifications');
-                if (btn) {
-                    if (!('Notification' in window)) {
-                        btn.innerText = "UNSUPPORTED";
-                        btn.disabled = true;
-                        btn.style.opacity = 0.5;
-                        return;
-                    }
-
-                    if (Notification.permission === 'granted') {
-                        if ('serviceWorker' in navigator) {
-                            navigator.serviceWorker.ready.then(function (swReg) {
-                                swReg.pushManager.getSubscription().then(function (sub) {
-                                    if (sub) {
-                                        btn.innerText = "DISABLE NOTIFICATIONS (ENABLED)";
-                                        btn.style.borderColor = "cyan";
-                                        btn.style.color = "cyan";
-                                        btn.onclick = window.disableNotificationPermission;
-                                        btn.disabled = false; // Enable button for disabling
-                                    } else {
-                                        btn.innerText = "ENABLE NOTIFICATIONS (MISSING SUB)";
-                                        btn.onclick = window.requestNotificationPermission;
-                                        btn.disabled = false; // Enable button for enabling
-                                        btn.style.borderColor = "#00acc1";
-                                        btn.style.color = "#00acc1";
-                                    }
-                                });
-                            });
-                        }
-                    } else if (Notification.permission === 'denied') {
-                        btn.innerText = "NOTIFICATIONS BLOCKED BY BROWSER";
-                        btn.disabled = true;
-                        btn.style.borderColor = "#ff4444";
-                        btn.style.color = "#ff4444";
-                        btn.style.opacity = 0.7;
-                        btn.onclick = null; // Remove any click handler
-                    } else { // 'default' permission
-                        btn.innerText = "ENABLE NOTIFICATIONS";
-                        btn.onclick = window.requestNotificationPermission;
-                        btn.disabled = false;
-                        btn.style.borderColor = "#00acc1";
-                        btn.style.color = "#00acc1";
-                    }
-                }
-            };
-
-            // Initial call to set button state
-            window.updateNotificationButton();
-
-            if ('serviceWorker' in navigator && 'PushManager' in window) {
-                navigator.serviceWorker.register('/service-worker.js')
-                    .then(function (swReg) {
-                        console.log('Service Worker is registered', swReg);
-                        if (Notification.permission === 'granted' && window.popupsEnabled !== false) {
-                            subscribeUser(swReg, false);
-                        }
-                    })
-                    .catch(function (error) {
-                        console.error('Service Worker Error', error);
-                    });
-            } else {
-                console.warn('Push messaging is not supported');
-            }
-
-            function urlB64ToUint8Array(base64String) {
-                const padding = '='.repeat((4 - base64String.length % 4) % 4);
-                const base64 = (base64String + padding)
-                    .replace(/\-/g, '+')
-                    .replace(/_/g, '/');
-
-                const rawData = window.atob(base64);
-                const outputArray = new Uint8Array(rawData.length);
-
-                for (let i = 0; i < rawData.length; ++i) {
-                    outputArray[i] = rawData.charCodeAt(i);
-                }
-                return outputArray;
-            }
-
-            function subscribeUser(swRegistration, isManual = false) {
-                if (!window.isSecureContext) {
-                    if (isManual) {
-                        SystemUI.toast("Push notifications need a secure HTTPS connection.", "warning");
-                    } else {
-                        console.warn("Push Notifications require a secure HTTPS connection.");
-                    }
-                    return Promise.resolve();
-                }
-
-                return fetch('/api/vapid_public_key')
-                    .then(r => {
-                        if (!r.ok) throw new Error("VAPID fetch failed: " + r.status);
-                        return r.json();
-                    })
-                    .then(data => {
-                        const applicationServerKey = urlB64ToUint8Array(data.public_key);
-                        return swRegistration.pushManager.subscribe({
-                            userVisibleOnly: true,
-                            applicationServerKey: applicationServerKey
-                        });
-                    })
-                    .then(function (subscription) {
-                        const subData = subscription.toJSON();
-                        // Send subscription to backend
-                        return fetch('/api/notifications/subscribe', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
-                            },
-                            body: JSON.stringify(subData)
-                        });
-                    })
-                    .then(r => {
-                        if (r.ok) {
-                            console.log("Push subscription complete and saved!");
-                        }
-                    })
-                    .catch(function (err) {
-                        console.warn('Failed to subscribe the user: ', err);
-                        if (isManual) {
-                            SystemUI.toast("Push subscription failed: " + err.message + ". Check that this site may send notifications.", "error");
-                        }
-                    });
-            }
         });
     </script>
+    {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/push.js') }}"></script>{% endif %}
 </body>
 
 </html>

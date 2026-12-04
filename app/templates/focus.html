@@ -516,7 +516,8 @@
         primeAudio(); // Critical for mobile browsers
 
         // Request Notification Permission
-        if (Notification.permission !== 'granted' && Notification.permission !== 'denied') {
+        // (iPhone Safari outside the installed app has no Notification API at all)
+        if ('Notification' in window && Notification.permission === 'default') {
             Notification.requestPermission();
         }
 
@@ -582,10 +583,23 @@
             if (window.audioManager) window.audioManager.play('timer_alarm');
 
             // SYSTEM NOTIFICATION
-            if (Notification.permission === 'granted') {
+            if ('Notification' in window && Notification.permission === 'granted') {
                 const title = isFocus ? "FOCUS COMPLETE" : "REST COMPLETE";
-                const body = isFocus ? "Good work. Take a break." : "Break over. Return to focus.";
-                new Notification(title, { body: body, icon: "{{ url_for('static', filename='img/icon.png') }}" });
+                const options = {
+                    body: isFocus ? "Good work. Take a break." : "Break over. Return to focus.",
+                    icon: "{{ url_for('static', filename='icons/icon-192.png') }}",
+                    badge: "{{ url_for('static', filename='icons/badge-72.png') }}",
+                    tag: 'focus-timer'
+                };
+                // Android Chrome forbids `new Notification()`: go through the service worker when there is one
+                if ('serviceWorker' in navigator) {
+                    navigator.serviceWorker.getRegistration().then(reg => {
+                        if (reg) return reg.showNotification(title, options);
+                        try { new Notification(title, options); } catch (e) { /* not allowed here */ }
+                    }).catch(() => {});
+                } else {
+                    try { new Notification(title, options); } catch (e) { /* not allowed here */ }
+                }
             }
 
             if (isFocus) {
