@@ -169,6 +169,9 @@ class Quest(db.Model):
     metric_target = db.Column(db.Float, nullable=True)
     metric_unit = db.Column(db.String(20), nullable=True)
 
+    # Dailies: has the Architect checked this rank (on the per-day scale)? See league.daily_rank.
+    rank_reviewed = db.Column(db.Boolean, default=False)
+
     @property
     def is_measured(self):
         return bool(self.metric_target and self.metric_target > 0 and self.metric_unit)
@@ -469,3 +472,13 @@ class Goal(db.Model):
         if self.is_measured:
             return max(0, min(100, int((self.current_value or 0) / self.target_value * 100)))
         return max(0, min(100, self.progress or 0))
+
+
+class ApiUsage(db.Model):
+    """
+    Shared counters for the Gemini budget (see app/llm_budget.py), so every gunicorn process and the
+    background scheduler draw from one quota. `bucket` is 'day:YYYY-MM-DD', 'min:YYYY-MM-DDTHH:MM'
+    or a pause key ('pause:all' / 'pause:background') whose `uses` is the UTC epoch it lasts until.
+    """
+    bucket = db.Column(db.String(40), primary_key=True)
+    uses = db.Column(db.Integer, nullable=False, default=0)

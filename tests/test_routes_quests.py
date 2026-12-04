@@ -76,7 +76,8 @@ def test_edit_normal_quest_updates_fields_comment_and_progress(auth_client, app,
         'new_comment': '  progress note  ', 'is_daily': 'on', 'csrf_token': csrf_token})
     q = db.session.get(Quest, qid)
     db.session.refresh(q)
-    assert (q.title, q.description, q.rank, q.stat_reward, q.priority, q.progress) == ('New', 'Details', 'A', 'SNS', 1, 60)
+    # turned into a daily, so the A drops to the daily maximum of B
+    assert (q.title, q.description, q.rank, q.stat_reward, q.priority, q.progress) == ('New', 'Details', 'B', 'SNS', 1, 60)
     assert q.is_daily and q.xp_reward == 0
     assert q.due_date == datetime(2026, 12, 5)
     assert QuestComment.query.filter_by(quest_id=qid).one().content == 'progress note'

@@ -89,13 +89,13 @@ def test_prompt_input_is_sanitized():
 # --- heuristics ---
 
 @pytest.mark.parametrize('title, stat, rank', [
-    ('Go for a run', 'STR', 'E'),
-    ('Meditate', 'SNS', 'E'),
-    ('Cook dinner', 'VIT', 'E'),
-    ('Read a book', 'INT', 'E'),
+    ('Go for a run', 'STR', 'C'),
+    ('Meditate', 'SNS', 'D'),
+    ('Cook dinner', 'VIT', 'D'),
+    ('Read a book', 'INT', 'D'),
     ('Pay the bills', 'AGI', 'E'),
-    ('Study for exam', 'INT', 'C'),
-    ('Finish thesis', 'INT', 'B'),
+    ('Study for exam', 'INT', 'B'),
+    ('Finish thesis', 'INT', 'A'),
 ])
 def test_heuristic_analysis(title, stat, rank):
     result = TheArchitect._heuristic_analysis(title)
@@ -127,8 +127,9 @@ def test_decompose_task_validation_and_fallback():
 
     with patch.object(TheArchitect, '_call_llm', return_value=['junk']):
         fallback = TheArchitect.decompose_task('Build app')
-    assert [s['step'] for s in fallback] == ['Research: Build app', 'Drafting: Build app',
-                                            'Execution: Build app', 'Review: Build app']
+    # junk from the model: fall back to the offline template for this kind of task (an app = code)
+    assert [s['step'] for s in fallback][:2] == ['Define what done looks like for Build app',
+                                                 'Break it into small tasks']
 
 
 # --- schema upgrades ---

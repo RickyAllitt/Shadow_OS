@@ -16,9 +16,15 @@ from app.models import ActivityEvent, Notification, Player, Quest, Rivalry
 LEAGUE_XP_PER_POINT = 10
 S_RANK_LEAGUE_XP = 1000
 
-# Max A/S rank quests a hunter can create (or promote to) per week. Dailies and penalties don't count.
+# Max A/S rank quests a hunter can create (or promote to) per week. Dailies can't be A/S at all.
 WEEKLY_RANK_CAPS = {'S': 1, 'A': 3}
 RANK_ORDER = ['E', 'D', 'C', 'B', 'A', 'S']
+
+# Daily quests: rank B at most (A/S are for capped one-off feats), and daily-quest XP and league
+# points count up to DAILY_XP_CAP per game day (the all-dailies bonus is separate).
+MAX_DAILY_RANK = 'B'
+DAILY_XP_CAP = 600
+DAILY_REVIEW_RANKS = ('C', 'B')   # hand-picked daily ranks the Architect double-checks
 
 
 # ---------------------------------------------------------------- weeks
@@ -148,6 +154,65 @@ def architect_review(title, requested):
     if assessed and RANK_ORDER.index(assessed) < RANK_ORDER.index(requested):
         return assessed, f"The Architect assessed '{title}' as Rank {assessed} (you chose {requested})."
     return requested, None
+
+
+def daily_rank(requested, title=None, review=True, background=False):
+    """
+    Rank for a daily quest: capped at MAX_DAILY_RANK, then (for hand-picked C/B) the Architect's
+    second opinion on the per-day scale. It can only lower a rank. Returns (rank, [messages], reviewed).
+    """
+    messages = []
+    rank = requested if requested in RANK_ORDER else 'E'
+    if RANK_ORDER.index(rank) > RANK_ORDER.index(MAX_DAILY_RANK):
+        messages.append(f"Daily quests go up to Rank {MAX_DAILY_RANK}: A and S are for one-off feats. "
+                        f"Set to Rank {MAX_DAILY_RANK}.")
+        rank = MAX_DAILY_RANK
+    reviewed = rank not in DAILY_REVIEW_RANKS
+    if review and title and rank in DAILY_REVIEW_RANKS and os.environ.get('ARCHITECT_RANK_REVIEW', '1') != '0':
+        from app.ai_guardian import TheArchitect
+        assessed = TheArchitect.assess_rank(title, daily=True, background=background)
+        if assessed:
+            reviewed = True
+            assessed = min(assessed, MAX_DAILY_RANK, key=RANK_ORDER.index)
+            if RANK_ORDER.index(assessed) < RANK_ORDER.index(rank):
+                messages.append(f"The Architect assessed the daily '{title}' as Rank {assessed} (you chose {rank}).")
+                rank = assessed
+    return rank, messages, reviewed
+
+
+def review_existing_dailies(app_instance, now=None, batch=3):
+    """
+    Background pass: the Architect reviews C/B dailies created before daily reviews existed
+    (a few per tick, from spare Gemini budget only). Lowered ranks are announced in the player's
+    inbox. If the model gives no answer, background reviews pause for an hour instead of retrying
+    every tick. Returns how many were checked.
+    """
+    if not os.environ.get('GEMINI_API_KEY') or os.environ.get('ARCHITECT_RANK_REVIEW', '1') == '0':
+        return 0
+    from app import llm_budget
+    from app.models import Notification, Quest
+    with app_instance.app_context():
+        if llm_budget.background_paused():
+            return 0
+        pending = Quest.query.filter(Quest.is_daily.is_(True), Quest.rank.in_(DAILY_REVIEW_RANKS),
+                                     Quest.rank_reviewed.isnot(True)).limit(batch).all()
+        checked = 0
+        for quest in pending:
+            rank, messages, reviewed = daily_rank(quest.rank, quest.title, background=True)
+            if not reviewed:
+                from app import llm_budget
+                if not llm_budget.last_call_refused():
+                    llm_budget.background_failed()  # the model itself failed: back off for an hour
+                break
+            checked += 1
+            quest.rank_reviewed = True
+            if rank != quest.rank:
+                db.session.add(Notification(
+                    player_id=quest.player_id, category='system_popup',
+                    message=f"ARCHITECT REVIEW: your daily '{quest.title}' is now Rank {rank} (was {quest.rank})."))
+                quest.rank = rank
+        db.session.commit()
+        return checked
 
 
 def claim_rank(player, requested, title=None, review=True):

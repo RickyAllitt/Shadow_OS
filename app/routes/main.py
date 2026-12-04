@@ -144,7 +144,7 @@ def dashboard():
 
 from app.ai_guardian import TheArchitect
 from app import progression
-from app.league import claim_rank
+from app.league import claim_rank, daily_rank
 
 @bp.route('/add_quest', methods=['POST'])
 @login_required
@@ -175,15 +175,22 @@ def add_quest():
         analysis = TheArchitect.analyze_quest(title)
         rank = normalize_rank(analysis.get('rank'))
         stat = normalize_stat(analysis.get('stat'))
-        flash(f"System Analysis: Rank {rank} | Stat {stat}", "info")
+        offline = " (offline rules: the AI is unavailable or its daily budget is used up)" \
+            if analysis.get('source') == 'rules' else ""
+        flash(f"System Analysis: Rank {rank} | Stat {stat}{offline}", "info")
     else:
         rank = normalize_rank(rank)
 
-    # Weekly A/S caps (+ Architect second opinion on hand-picked A/S). Dailies give no rank XP: exempt.
-    if not is_daily:
+    # One-offs: weekly A/S caps (+ Architect second opinion on hand-picked A/S).
+    # Dailies: Rank B at most (+ Architect second opinion on hand-picked C/B, per-day scale).
+    rank_reviewed = False
+    if is_daily:
+        rank, notes, rank_reviewed = daily_rank(rank, title, review=not auto_ranked)
+        rank_reviewed = rank_reviewed or auto_ranked
+    else:
         rank, notes = claim_rank(current_user, rank, title, review=not auto_ranked)
-        for note in notes:
-            flash(note, "system_popup")
+    for note in notes:
+        flash(note, "system_popup")
 
     # XP comes from the rank at completion time (see RANK_XP); xp_reward is legacy and unused.
     xp = 0
@@ -204,6 +211,7 @@ def add_quest():
         priority=priority,
         metric_target=metric_target,
         metric_unit=metric_unit,
+        rank_reviewed=rank_reviewed,
     )
     
     db.session.add(quest)
@@ -272,6 +280,9 @@ def complete_quest(id):
         parts.append(f"+{gold_gain} G")
     if coin_gain > 0:
         parts.append(f"+{coin_gain} C")
+    if quest.is_daily and getattr(player, 'daily_xp_capped', False):
+        from app.league import DAILY_XP_CAP
+        parts.append(f"daily XP limit reached ({DAILY_XP_CAP}/day)")
     if quest.is_daily and not daily_bonus:
         dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all()
         parts.append(f"Dailies {sum(q.is_completed for q in dailies)}/{len(dailies)}")
@@ -752,7 +763,12 @@ def edit_quest(id):
             
             # Apply restricted fields ONLY IF they weren't modified OR they paid for it
             if not restricted_modified or can_rewrite_reality:
+                title_changed = new_title is not None and new_title != quest.title
                 if new_title is not None: quest.title = new_title
+                if new_rank is not None and (new_rank != quest.rank or title_changed):
+                    new_rank, notes, quest.rank_reviewed = daily_rank(new_rank, quest.title)
+                    for note in notes:
+                        flash(note, "system_popup")
                 if new_rank is not None: quest.rank = new_rank
                 if new_stat is not None: quest.stat_reward = new_stat
                 if new_priority_str is not None: quest.priority = parse_priority(new_priority_str, quest.priority)
@@ -762,7 +778,12 @@ def edit_quest(id):
             # Normal Quest Logic
             if new_title is not None: quest.title = new_title
             will_be_daily = bool(request.form.get('is_daily'))
-            if new_rank is not None and new_rank != quest.rank and not will_be_daily:
+            if will_be_daily:
+                # Turning a one-off into a daily: daily rules apply (Rank B at most, per-day review)
+                new_rank, notes, quest.rank_reviewed = daily_rank(new_rank or quest.rank, quest.title)
+                for note in notes:
+                    flash(note, "system_popup")
+            elif new_rank is not None and new_rank != quest.rank:
                 # Promotions to A/S use a weekly slot (and get the Architect's second opinion)
                 new_rank, notes = claim_rank(current_user, new_rank, quest.title)
                 for note in notes:
@@ -1543,11 +1564,15 @@ def setup_page():
         ]
 
         for q_data in quests_data:
+            rank, notes, reviewed = daily_rank(normalize_rank(q_data['rank']), q_data['title'][:100])
+            for note in notes:
+                flash(note, "system_popup")
             quest = Quest(
                 title=q_data['title'][:100],
                 description=q_data['desc'],
-                rank=normalize_rank(q_data['rank']),
-                xp_reward=0,  # Dailies award no XP; kept at 0 for consistency
+                rank=rank,
+                rank_reviewed=reviewed,
+                xp_reward=0,  # legacy field: XP comes from the rank at completion
                 stat_reward=normalize_stat(q_data['stat'], default='STR'),
                 player_id=current_user.id,
                 is_daily=True

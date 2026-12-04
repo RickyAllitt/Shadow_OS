@@ -51,7 +51,8 @@ def test_daily_s_rank_is_xp_not_an_instant_level(app):
     p = player(xp_required=10_000)
     q = Quest(title='Daily S', rank='S', is_daily=True, player=p); db.session.add(q); db.session.commit()
     xp, *_ = S.process_quest_completion(p, q)
-    assert xp == int(S.RANK_XP['S'] * (1 + 1 / 10 * 0.05)) and p.level == 1  # 1 INT = +0.5%
+    # a legacy S daily: no instant level, and daily XP stops at the 600/day ceiling (1 INT = +0.5%)
+    assert xp == int(600 * (1 + 1 / 10 * 0.05)) and p.level == 1
 
 
 def test_focus_hour_beats_the_daily_bonus(auth_client, app, csrf_token):

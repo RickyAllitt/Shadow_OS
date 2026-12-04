@@ -118,6 +118,11 @@ def purge_old_notifications(app_instance, now=None):
         return n
 
 
+def review_dailies(app_instance, now=None):
+    from app.league import review_existing_dailies
+    return review_existing_dailies(app_instance, now)
+
+
 def refresh_gates(app_instance, now=None):
     from app.gates import refresh_all
     return refresh_all(app_instance, now)
@@ -129,7 +134,7 @@ def run_due_tasks(app_instance, now=None):
     results = {}
     for name, task in (('reminders', send_due_reminders), ('deadlines', send_due_deadline_reminders),
                        ('weekly_reports', send_weekly_reports_if_due), ('purged', purge_old_notifications),
-                       ('gates', refresh_gates)):
+                       ('gates', refresh_gates), ('daily_reviews', review_dailies)):
         try:
             results[name] = task(app_instance, now)
         except Exception as exc:  # keep ticking; surface the error in logs and the HTTP response

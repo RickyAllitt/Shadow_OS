@@ -92,6 +92,22 @@
                 <label class="addquest-daily-label" for="modal_is_daily_check">Mark as Daily Protocol? (Repeats
                     every 24h)</label>
             </div>
+            <p class="metric-hint" id="dailyRankHint" hidden>Dailies go up to Rank B and pay up to 600 XP a day in
+                total. A and S are for one-off feats.</p>
+            <script>
+                (function () {
+                    const box = document.getElementById('modal_is_daily_check');
+                    const select = box.form.querySelector('select[name="rank"]');
+                    const hint = document.getElementById('dailyRankHint');
+                    box.addEventListener('change', function () {
+                        select.querySelectorAll('option[value="A"], option[value="S"]').forEach(o => {
+                            o.disabled = box.checked;
+                            if (box.checked && o.selected) select.value = 'B';
+                        });
+                        hint.hidden = !box.checked;
+                    });
+                })();
+            </script>
 
             <button type="submit" class="btn-complete btn-addquest-submit">CONFIRM
                 PROTOCOL</button>

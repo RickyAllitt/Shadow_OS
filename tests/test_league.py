@@ -157,7 +157,7 @@ def test_weekly_s_and_a_caps(auth_client, app, csrf_token):
 
 def test_dailies_are_exempt_and_deleting_does_not_refund(auth_client, app, csrf_token):
     _add(auth_client, csrf_token, 'Daily S', 'S', is_daily='on')
-    assert Quest.query.filter_by(title='Daily S').one().rank == 'S'
+    assert Quest.query.filter_by(title='Daily S').one().rank == 'B'   # dailies top out at B
     assert league.rank_slots_left(me())['S'] == 1
 
     _add(auth_client, csrf_token, 'Temp', 'S')

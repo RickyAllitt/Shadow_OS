@@ -131,6 +131,17 @@ def _add_column(table, column, ddl_type):
     print(f">> SCHEMA: Added {table}.{column}.")
 
 
+def _cap_daily_ranks():
+    """Dailies created before the cap could be A or S: bring them down to the daily maximum (B)."""
+    from app.league import MAX_DAILY_RANK
+    from app.models import Quest
+    changed = Quest.query.filter(Quest.is_daily.is_(True), Quest.rank.in_(['A', 'S'])).update(
+        {Quest.rank: MAX_DAILY_RANK, Quest.rank_reviewed: False}, synchronize_session=False)
+    db.session.commit()
+    if changed:
+        print(f">> SCHEMA: {changed} A/S daily quest(s) capped at Rank {MAX_DAILY_RANK}.")
+
+
 def _normalize_conditions():
     """Legacy rows used 'Healthy'/'Normal'; the game now uses NORMAL / WELL RESTED / TIRED."""
     from app.models import Player  # ORM update quotes the reserved word `condition` per dialect
@@ -196,5 +207,8 @@ def run_schema_upgrades():
     _add_column('reward_item', 'set_name', 'VARCHAR(40)')
     _add_column('shadow', 'assigned_quest_id', 'INTEGER')
     _add_column('shadow', 'kills', 'INTEGER DEFAULT 0')
+    # Daily quests: rank B at most, Architect-reviewed ranks
+    _add_column('quest', 'rank_reviewed', 'BOOLEAN DEFAULT FALSE')
+    _cap_daily_ranks()
     _normalize_conditions()
     _rescale_xp_to_current_curve()

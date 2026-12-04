@@ -29,8 +29,10 @@
                         <option value="D" {% if quest.rank=='D' %}selected{% endif %}>Rank D</option>
                         <option value="C" {% if quest.rank=='C' %}selected{% endif %}>Rank C</option>
                         <option value="B" {% if quest.rank=='B' %}selected{% endif %}>Rank B</option>
+                        {% if not quest.is_daily %}
                         <option value="A" {% if quest.rank=='A' %}selected{% endif %}>Rank A</option>
                         <option value="S" {% if quest.rank=='S' %}selected{% endif %}>Rank S</option>
+                        {% endif %}
                     </select>
                 </div>
 

@@ -469,9 +469,17 @@ def process_quest_completion(player, quest):
         base_gold = quest.gold_reward
 
     # Dailies earn their rank XP (so every daily counts) but no Gold/Coins: those come from the
-    # all-dailies bonus. Penalty quests give nothing: they only clear the penalty.
+    # all-dailies bonus. Their XP (and league points) count up to DAILY_XP_CAP per day, so stacking
+    # many easy dailies can't inflate progress. Penalty quests give nothing: they only clear the penalty.
     if quest.is_daily:
         base_gold = base_coins = 0
+        from app.league import DAILY_XP_CAP
+        earned_today = sum(RANK_XP.get(q.rank, 0) for q in Quest.query.filter(
+            Quest.player_id == player.id, Quest.is_daily.is_(True), Quest.is_completed.is_(True),
+            Quest.id != quest.id))
+        room = max(0, DAILY_XP_CAP - earned_today)
+        base_xp, league_xp = min(base_xp, room), min(league_xp, room)
+        player.daily_xp_capped = room < RANK_XP.get(quest.rank, 0)  # transient, for the message
     if quest.is_penalty:
         base_xp = base_gold = base_coins = league_xp = 0
     instant_level_up = quest.rank == 'S' and not quest.is_penalty and not quest.is_daily
