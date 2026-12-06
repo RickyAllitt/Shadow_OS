@@ -148,6 +148,13 @@
                 <p class="locale-detected" id="timezoneDetected" hidden></p>
                 <label class="locale-label" for="settingReminder">{{ icon('alarm-clock') }} Daily reminder <small>(if dailies are unfinished; empty = off)</small></label>
                 <input type="time" id="settingReminder" name="reminder_time" value="{{ current_user.reminder_time or '' }}">
+                <label class="locale-label" for="settingRestDay">{{ icon('tree-palm') }} Weekly rest day <small>(dailies optional, no penalties; once a week)</small></label>
+                <select id="settingRestDay" name="rest_weekday">
+                    <option value="" {{ 'selected' if current_user.rest_weekday is none }}>Off</option>
+                    {% for name in ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] %}
+                    <option value="{{ loop.index0 }}" {{ 'selected' if current_user.rest_weekday == loop.index0 }}>{{ name }}</option>
+                    {% endfor %}
+                </select>
                 <button type="submit" class="btn-small locale-save">SAVE</button>
             </form>
 
@@ -302,6 +309,9 @@
                         new XP pays it off before filling your bar. You never lose levels or stats.</p>
                     <p>• <strong>{{ icon('snowflake', 'icon-frost') }} Streak Freezes:</strong> earn one every 7-day streak (max 2). A missed day uses one
                         automatically: no streak loss, no debuff, no penalty progress.</p>
+                    <p>• <strong>{{ icon('tree-palm') }} Rest day:</strong> once a week, dailies are optional. Pick a weekly day in
+                        Settings (e.g. Sunday) or tap REST TODAY on the dashboard to take it on another day. Finished
+                        dailies still pay; missed ones cost nothing (no streak loss, debuff, penalty, freeze or reminder).</p>
                     <p>• <strong>{{ icon('skull', 'icon-danger') }} Hardcore Mode</strong> (Settings, opt-in): +10% XP and a badge, but a failed
                         Penalty Quest costs one level instead of XP debt.</p>
                 </div>

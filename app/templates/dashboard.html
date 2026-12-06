@@ -487,6 +487,21 @@
                 </div>
                 {% endif %}
             </div>
+            {% if category == 'DAILY ROUTINE' and items %}
+            {% if rest.today %}
+            <div class="rest-banner">{{ icon('tree-palm') }} <strong>REST DAY</strong> · Dailies are optional today. Finished ones
+                still pay; missed ones don't count against you.</div>
+            {% elif rest.can_take %}
+            <form method="POST" action="{{ url_for('main.rest_today') }}" class="rest-take"
+                onsubmit="return confirm('Use this week\'s rest day today? You get one per week.');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn-rest">{{ icon('tree-palm') }} REST TODAY</button>
+                <span class="rest-note">{% if rest.planned %}Planned: {{ rest.planned.strftime('%A') }}. Taking it today replaces that.{% else %}One rest day per week: dailies become optional.{% endif %}</span>
+            </form>
+            {% elif rest.used_on %}
+            <p class="rest-note rest-used">{{ icon('tree-palm') }} Rest day used on {{ rest.used_on.strftime('%A') }}. A new one next week.</p>
+            {% endif %}
+            {% endif %}
             {% if not items %}
             <p class="u-color-555 u-font-small u-font-style-italic">No tasks found.</p>
             {% else %}

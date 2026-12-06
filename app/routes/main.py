@@ -138,12 +138,13 @@ def dashboard():
                            rank_slots=league.rank_slots_left(player),
                            rank_caps=league.WEEKLY_RANK_CAPS,
                            skill=progression.skill_info(player),
+                           rest=rest_day.status(player),
                            road=progression.next_milestone(player),
                            gate_cards=[(g, gate_engine.progress(g)) for g in gate_engine.visible_gates(player)],
                            shadow_info=shadow_info(player))
 
 from app.ai_guardian import TheArchitect
-from app import progression
+from app import progression, rest_day
 from app.league import claim_rank, daily_rank
 
 @bp.route('/add_quest', methods=['POST'])
@@ -1372,6 +1373,15 @@ def focus_mode():
     return render_template('focus.html')
 
 
+@bp.route('/rest_day/today', methods=['POST'])
+@login_required
+def rest_today():
+    from app.rest_day import take_today
+    ok, msg = take_today(current_user)
+    flash(msg, "system_popup" if ok else "error")
+    return redirect(url_for('main.dashboard'))
+
+
 @bp.route('/settings/locale', methods=['POST'])
 @login_required
 def update_locale():
@@ -1391,9 +1401,16 @@ def update_locale():
     if tz_name:
         current_user.timezone = tz_name
     current_user.reminder_time = reminder or None
+    rest_note = ""
+    if 'rest_weekday' in request.form:
+        from app.rest_day import WEEKDAYS, set_weekly
+        raw = request.form.get('rest_weekday', '')
+        weekday = int(raw) if raw.isdigit() and 0 <= int(raw) <= 6 else None
+        set_weekly(current_user, weekday)
+        rest_note = f" Weekly rest day: {WEEKDAYS[weekday]}." if weekday is not None else " Weekly rest day off."
     db.session.commit()
     flash(f"Saved: timezone {current_user.timezone}, "
-          + (f"daily reminder at {reminder}." if reminder else "daily reminder off."), "success")
+          + (f"daily reminder at {reminder}." if reminder else "daily reminder off.") + rest_note, "success")
     return redirect(request.referrer or url_for('main.dashboard'))
 
 

@@ -210,5 +210,8 @@ def run_schema_upgrades():
     # Daily quests: rank B at most, Architect-reviewed ranks
     _add_column('quest', 'rank_reviewed', 'BOOLEAN DEFAULT FALSE')
     _cap_daily_ranks()
+    # Weekly rest day
+    _add_column('player', 'rest_weekday', 'INTEGER')
+    _add_column('player', 'rest_day_date', 'DATE')
     _normalize_conditions()
     _rescale_xp_to_current_curve()

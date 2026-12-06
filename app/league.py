@@ -82,8 +82,11 @@ def _daily_rate(player, week, now):
     done, days = sum(1 for e in results if e.success), len(results)
     if week == week_start_for(now):
         dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all()
-        days += 1
-        done += 1 if dailies and all(q.is_completed for q in dailies) else 0
+        all_done = bool(dailies) and all(q.is_completed for q in dailies)
+        from app.rest_day import game_today, is_rest_day
+        if all_done or not is_rest_day(player, game_today(player, now)):  # unfinished rest day: not counted
+            days += 1
+            done += 1 if all_done else 0
     return round(100.0 * done / days) if days else 0
 
 

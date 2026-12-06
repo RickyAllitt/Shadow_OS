@@ -778,13 +778,19 @@ def check_daily_reset(player):
         # Loop 2 (Jan 2->3): Dailies are now False (reset in Loop 1). Failure.
         
         success = (total_dailies == 0) or (completed_dailies == total_dailies)
-        if total_dailies:
+        closed_day = player.last_daily_reset.astimezone(tz).date()
+        from app.rest_day import is_rest_day
+        rest_skip = not success and is_rest_day(player, closed_day)  # rest day: dailies were optional
+        if total_dailies and not rest_skip:  # an unfinished rest day is not a missed day
             from app.league import record
             record(player, 'daily_result', success=success, when=player.last_daily_reset)
         
         from app.progression import consume_armed
         vanished = consume_armed(player, 'Assassin')  # Vanish covers only the day being closed
-        if not success and vanished:
+        if rest_skip:
+            messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing held against you. "
+                            f"Your {player.current_streak}-day streak is safe.")
+        elif not success and vanished:
             messages.append(f"VANISH: the System looked the other way. Your {player.current_streak}-day streak is safe.")
         elif not success and (player.streak_freezes or 0) > 0:
             # STREAK FREEZE: the bad day is forgiven (no streak loss, debuff or penalty progress)
@@ -909,7 +915,6 @@ def check_daily_reset(player):
 
         # Sleep condition lasts for the game day it was logged for: Well Rested (+10% XP) and
         # Tired (-50%) both wear off at the reset. A day with no sleep log ends the sleep streak.
-        closed_day = player.last_daily_reset.astimezone(tz).date()
         if player.last_sleep_log_date != closed_day:
             player.sleep_streak = 0
         player.condition = CONDITION_NORMAL
@@ -1423,6 +1428,9 @@ def send_due_reminders(app_instance, now=None):
             left = sum(1 for q in dailies if not q.is_completed)
             if not dailies or left == 0:
                 continue
+            from app.rest_day import is_rest_day
+            if is_rest_day(player, get_latest_daily_reset_time(now, player_tz(player)).date()):
+                continue  # rest day: no nagging
             msg = (f"⏰ {left} dail{'y' if left == 1 else 'ies'} left before your 01:00 reset."
                    + (f" Your {player.current_streak}-day streak is on the line." if player.current_streak else ""))
             create_notification(player.id, msg, "warning")

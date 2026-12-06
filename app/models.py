@@ -128,6 +128,10 @@ class Player(UserMixin, db.Model):
     timezone = db.Column(db.String(50), default='Europe/Madrid')  # IANA name; daily reset is 01:00 local
     reminder_time = db.Column(db.String(5), default='18:00')     # 'HH:MM' local, or None/'' = off
 
+    # --- WEEKLY REST DAY (see app/rest_day.py) ---
+    rest_weekday = db.Column(db.Integer, nullable=True)   # 0=Monday ... 6=Sunday, every week; None = off
+    rest_day_date = db.Column(db.Date, nullable=True)     # this week's rest day if taken on another day
+
     # --- SETTINGS ---
     settings_audio = db.Column(db.Boolean, default=True)
     settings_music = db.Column(db.Boolean, default=True)
