@@ -167,3 +167,47 @@ def test_locale_form_without_rest_field_keeps_setting(auth_client, app, csrf_tok
     p = me(); p.rest_weekday = 3; db.session.commit()
     auth_client.post('/settings/locale', data={'timezone': 'Europe/Madrid', 'csrf_token': csrf_token})
     assert me().rest_weekday == 3
+
+
+# ---------------------------------------------------------------- a miss right before the rest day
+
+def _weekend(p, days_back, rest_offset):
+    """Close `days_back + 1` game days with one unfinished daily; the rest day is `rest_offset` days after the first."""
+    db.session.add(Quest(title='D', is_daily=True, player=p))
+    p.last_daily_reset = one_reset_ago() - timedelta(days=days_back)
+    first = p.last_daily_reset.astimezone(MADRID).date()
+    p.rest_weekday = (first.weekday() + rest_offset) % 7
+    db.session.commit()
+
+
+def test_miss_before_rest_day_carries_over(app):
+    """Saturday missed, Sunday is the rest day: Saturday's debuff carries over, Sunday adds nothing."""
+    p = player(current_streak=10, highest_streak=10)
+    _weekend(p, days_back=1, rest_offset=1)
+    _, msgs = S.check_daily_reset(p)
+    assert (p.current_streak, p.consecutive_missed_days, p.penalties_count) == (0, 1, 1)
+    assert p.has_debuff and not p.in_penalty_zone
+    assert any('debuff from your last missed day stays' in m for m in msgs)
+    assert not any('0-day streak' in m for m in msgs)
+    assert ActivityEvent.query.filter_by(kind='daily_result').count() == 1   # only Saturday counts
+
+
+def test_rest_day_pauses_the_chain(app):
+    """Sat missed, Sun rest, Mon missed: two misses in a row (Penalty Zone), not three."""
+    p = player()
+    _weekend(p, days_back=2, rest_offset=1)
+    _, msgs = S.check_daily_reset(p)
+    assert p.consecutive_missed_days == 2 and p.in_penalty_zone and p.has_debuff
+    assert (p.xp_debt or 0) == 0
+    assert Quest.query.filter_by(player_id=p.id, is_penalty=True, is_completed=False).count() == 1
+
+
+def test_finishing_dailies_on_the_rest_day_clears_the_debuff(app):
+    p = player()
+    _weekend(p, days_back=0, rest_offset=1)          # close Saturday (missed); today is the rest day
+    S.check_daily_reset(p)
+    assert p.has_debuff and R.is_rest_day(p)
+    q = Quest.query.filter_by(player_id=p.id, is_daily=True).one()
+    q.is_completed = True; db.session.commit()
+    S._check_and_apply_daily_bonus(p)
+    assert not p.has_debuff and p.consecutive_missed_days == 0

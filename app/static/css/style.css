@@ -342,8 +342,12 @@ a {
 }
 
 
-/* SICKLY / GLITCH THEME */
-body.glitch-theme {
+/* SICKLY / GLITCH THEME
+   Applied to the page content, never to <body>: a filter/transform on <body> turns it into the
+   containing block for position:fixed, so popups (alerts, settings, level up) would be placed against
+   the whole page instead of the screen and scroll away, most visibly on phones. */
+body.glitch-theme > .system-container,
+body.glitch-theme > .app-nav {
     animation: sick-flicker 4s infinite;
 }
 
@@ -378,14 +382,13 @@ body.glitch-theme b {
         filter: grayscale(0.8) brightness(0.8);
     }
 
+    /* opacity only: a sideways shift would make the page wider than a phone screen */
     92% {
-        opacity: 0.9;
-        transform: translateX(2px);
+        opacity: 0.85;
     }
 
     94% {
         opacity: 1;
-        transform: translateX(0);
     }
 
     100% {
@@ -1150,10 +1153,14 @@ body.glitch-theme b {
 }
 
 .inbox-panel.inbox-panel {
+    display: flex;
+    width: 90%;
     max-width: 500px;
     padding: 20px;
+    box-sizing: border-box;
     flex-direction: column;
     max-height: 80vh;
+    max-height: 80dvh;
 }
 
 .inbox-header.inbox-header {
@@ -1183,7 +1190,8 @@ body.glitch-theme b {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    min-height: 200px;
+    min-height: 0;   /* lets the list scroll inside the panel instead of pushing CLOSE out of it */
+    flex: 1 1 auto;
 }
 
 .inbox-footer.inbox-footer {

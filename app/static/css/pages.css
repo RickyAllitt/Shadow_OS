@@ -22,9 +22,9 @@
 }
 
 .focus-a-abort-session.focus-a-abort-session {
-    color: var(--color-danger);
+    color: #999;
     text-decoration: none;
-    border: 1px solid var(--color-danger);
+    border: 1px solid #444;
     padding: 10px 30px;
     margin-top: 20px;
     display: inline-block;
@@ -1947,4 +1947,187 @@ tr.lb-row-rival {
 .lb-td-5.lb-td-5,
 .lb-td-6.lb-td-6 {
     white-space: nowrap;
+}
+
+/* Leaderboard on phones: each row becomes a two-line card, so points and the challenge button are
+   visible without scrolling the table sideways. */
+@media (max-width: 600px) {
+    .lb-div-2 {
+        overflow-x: visible !important;
+    }
+
+    .lb-table.lb-table {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .lb-table thead {
+        display: none;
+    }
+
+    .lb-table,
+    .lb-table tbody {
+        display: block;
+    }
+
+    .lb-table tr {
+        display: grid;
+        grid-template-columns: 30px 1fr 1fr 92px;
+        align-items: center;
+        gap: 4px 10px;
+        padding: 12px 8px;
+        border-bottom: 1px solid #222;
+    }
+
+    .lb-table td {
+        display: block;
+        padding: 0 !important;
+        border: 0 !important;
+        text-align: left;
+        font-size: 0.85rem;
+    }
+
+    .lb-table td[data-label]::before {
+        content: attr(data-label) " ";
+        color: #777;
+        font-size: 0.68rem;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+    }
+
+    /* this week: rank | name ........ points / rank | dailies  focus  challenge */
+    .lb-week td:nth-child(1) { grid-column: 1; grid-row: 1 / 3; font-weight: 700; }
+    .lb-week td:nth-child(2) { grid-column: 2 / 4; grid-row: 1; }
+    .lb-week td:nth-child(3) { grid-column: 4; grid-row: 1; text-align: right; font-size: 1.15rem; font-weight: 700; }
+    .lb-week td:nth-child(3)::after { content: " " attr(data-unit); font-size: 0.7rem; color: #888; font-weight: 400; }
+    .lb-week td:nth-child(4) { grid-column: 2; grid-row: 2; }
+    .lb-week td:nth-child(5) { grid-column: 3; grid-row: 2; }
+    .lb-week td:nth-child(6) { grid-column: 4; grid-row: 2; justify-self: end; }
+    .lb-week td.lb-td-empty { visibility: hidden; }
+    .lb-week .lb-rival-btn { padding: 4px 6px; font-size: 0.62rem; letter-spacing: 1px; width: 100%; }
+
+    /* all time: rank | name ........ level, then title and details wrap underneath */
+    .lb-alltime tr {
+        display: flex;
+        flex-wrap: wrap;
+        column-gap: 12px;
+        position: relative;
+        padding-left: 46px;
+    }
+
+    .lb-alltime td:nth-child(1) { position: absolute; left: 8px; top: 12px; font-weight: 700; }
+    .lb-alltime td:nth-child(2) { order: 1; flex: 1; min-width: 0; }
+    .lb-alltime td:nth-child(4) { order: 2; font-weight: 700; }
+    .lb-alltime td:nth-child(3) { order: 3; flex-basis: 100%; font-size: 0.75rem; color: #bbb; }
+    .lb-alltime td:nth-child(n+5) { order: 4; font-size: 0.75rem; color: #bbb; }
+}
+
+/* Calendar on phones: all seven days fit; quests show as dots in the grid and as an agenda below */
+.cal-agenda {
+    display: none;
+}
+
+@media (max-width: 600px) {
+    .cal-h2.cal-h2 {
+        font-size: 1.05em;
+        letter-spacing: 2px;
+    }
+
+    .cal-div-3.cal-div-3 {
+        overflow-x: visible;
+        padding-bottom: 0;
+    }
+
+    .cal-div-4.cal-div-4 {
+        min-width: 0;
+        gap: 3px;
+    }
+
+    .cal-div-mon.cal-div-mon {
+        font-size: 0.62rem;
+    }
+
+    .cal-div-5.cal-div-5,
+    .cal-div-6.cal-div-6 {
+        height: 48px;
+        padding: 3px;
+        overflow: hidden;
+    }
+
+    .cal-span.cal-span {
+        font-size: 0.75em;
+        margin-bottom: 2px;
+    }
+
+    .cal-div-6 .cal-quest,
+    .cal-div-6 .cal-div-7 {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        margin: 1px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        font-size: 0;
+        background: #888;
+        vertical-align: top;
+    }
+
+    .cal-div-6 .cal-quest-major { background: var(--color-primary); }
+    .cal-div-6 .cal-div-7 { background: #00ff64; opacity: 0.6; }
+
+    .cal-agenda {
+        display: block;
+        margin-top: 18px;
+        border-top: 1px solid var(--color-primary-dim);
+        padding-top: 12px;
+    }
+
+    .cal-agenda-day {
+        display: flex;
+        gap: 12px;
+        padding: 8px 0;
+        border-bottom: 1px solid #1d1d1d;
+    }
+
+    .cal-agenda-date {
+        flex: none;
+        width: 52px;
+        font-family: var(--font-heading);
+        font-size: 0.75rem;
+        color: var(--color-primary);
+    }
+
+    .cal-agenda-items {
+        flex: 1;
+        min-width: 0;
+        font-size: 1.15rem;   /* the item rules use 0.75em */
+    }
+
+    .cal-agenda-empty {
+        color: #777;
+        font-size: 0.85rem;
+    }
+}
+
+/* Shop on phones: two items per row instead of one */
+@media (max-width: 600px) {
+    .shop-div-2.shop-div-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .shop-div-3.shop-div-3 {
+        padding: 10px;
+    }
+
+    .shop-div-3 .shop-item-name {
+        font-size: 0.85rem;
+    }
+
+    .shop-div-3 button,
+    .shop-div-3 .btn-small {
+        padding: 6px 4px;
+        font-size: 0.72rem;
+    }
 }

@@ -788,8 +788,17 @@ def check_daily_reset(player):
         from app.progression import consume_armed
         vanished = consume_armed(player, 'Assassin')  # Vanish covers only the day being closed
         if rest_skip:
-            messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing held against you. "
-                            f"Your {player.current_streak}-day streak is safe.")
+            # The rest day pauses the missed-day chain: it adds nothing, but doesn't wipe an earlier miss either
+            if player.consecutive_missed_days:
+                carry = ("You're still in the Penalty Zone" if player.in_penalty_zone
+                         else "The debuff from your last missed day stays")
+                messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing new held against you. "
+                                f"{carry} until you complete a full day of dailies.")
+            elif player.current_streak:
+                messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing held against you. "
+                                f"Your {player.current_streak}-day streak is safe.")
+            else:
+                messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
         elif not success and vanished:
             messages.append(f"VANISH: the System looked the other way. Your {player.current_streak}-day streak is safe.")
         elif not success and (player.streak_freezes or 0) > 0:

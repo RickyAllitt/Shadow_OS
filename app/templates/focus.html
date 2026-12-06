@@ -8,8 +8,12 @@
     }
 
     .system-header,
-    .level-info,
-    nav {
+    .level-info {
+        display: none !important;
+    }
+
+    /* The nav stays on the setup screen; a running session hides it for full immersion */
+    body.focus-running .app-nav {
         display: none !important;
     }
 
@@ -18,7 +22,11 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        height: 100vh;
+        /* fill the screen below the nav (dvh follows the iPhone toolbar), without overflowing it */
+        min-height: calc(100vh - 140px);
+        min-height: calc(100dvh - 140px);
+        padding: 24px 16px;
+        box-sizing: border-box;
         text-align: center;
         font-family: 'Courier New', monospace;
     }
@@ -266,12 +274,12 @@
     <div class="focus-div">
         <p class="focus-total-label">Total Focus Today: <span class="focus-total-value">{{ current_user.daily_focus_duration
                 }}m</span></p>
-        <a href="{{ url_for('main.dashboard') }}" class="btn-void-back focus-a-abort-session">ABORT
-            SESSION</a>
+        <a href="{{ url_for('main.dashboard') }}" class="btn-void-back focus-a-abort-session">BACK TO
+            DASHBOARD</a>
         <style>
             .btn-void-back:hover {
-                background: rgba(255, 0, 0, 0.1);
-                box-shadow: 0 0 15px var(--color-danger);
+                color: #fff;
+                border-color: #888;
             }
         </style>
     </div>
@@ -472,6 +480,7 @@
             // Resume UI
             document.getElementById('menu').style.display = 'none';
             document.getElementById('session').style.display = 'flex';
+            document.body.classList.add('focus-running');
 
             if (isFocus) {
                 updateUI("FOCUS PHASE", "cyan");
@@ -527,6 +536,7 @@
 
         document.getElementById('menu').style.display = 'none';
         document.getElementById('session').style.display = 'flex';
+        document.body.classList.add('focus-running');
 
         startRound();
     }

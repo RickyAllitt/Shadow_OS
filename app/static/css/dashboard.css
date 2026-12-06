@@ -1323,3 +1323,88 @@
 }
 
 .rest-used { margin: 4px 0 12px; }
+
+/* ---------------------------------------------------------------- phones
+   Daily use comes first: quests right under the level header, then status, gates and the rest.
+   Status stacks vertically, stats fit one row, equipment fits one row. */
+@media (max-width: 700px) {
+    .dash-stack {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .dash-stack > .dash-quests {
+        order: -1;
+        margin-top: 0 !important;
+        margin-bottom: 20px;
+    }
+
+    .dash-quests > .panel {
+        padding: 14px !important;
+    }
+
+    /* status block: class + skill on top, then currency and stats */
+    .panel-clip > .u-flex {
+        flex-direction: column;
+    }
+
+    .status-column.status-column {
+        border-right: none;
+        border-bottom: 1px solid #333;
+        padding: 14px;
+    }
+
+    .stats-column.stats-column {
+        padding: 14px;
+    }
+
+    .status-column .skill-card {
+        max-width: 420px;
+    }
+
+    .stat-grid.stat-grid {
+        grid-template-columns: repeat(5, 1fr);
+        gap: 6px;
+    }
+
+    .stat-card.stat-card {
+        padding: 8px 2px;
+    }
+
+    .currency-bar.currency-bar {
+        margin-bottom: 14px !important;
+    }
+
+    /* panel headings: one line, smaller */
+    .duel-header h2,
+    .dash-stack .panel > h2.u-font-small {
+        font-size: 0.8rem;
+        letter-spacing: 2px;
+    }
+
+    .road-link,
+    .gate-timer {
+        white-space: nowrap;
+    }
+
+    /* equipment: one row of four */
+    .equipment-grid.equipment-grid {
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+        margin-bottom: 12px;
+    }
+
+    .slot-box {
+        min-height: 54px;
+        padding: 6px 4px;
+    }
+
+    .slot-label {
+        font-size: 0.55em;
+    }
+
+    .equipment-slot-icon.equipment-slot-icon {
+        font-size: 1.4em;
+        margin-top: 8px;
+    }
+}

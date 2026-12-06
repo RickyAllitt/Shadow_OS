@@ -24,7 +24,7 @@
             effort scores the same at every level. S-Rank = 100 pts. Resets Monday 01:00.</p>
 
         <div class="lb-div-2">
-            <table class="lb-table">
+            <table class="lb-table lb-week">
                 <thead>
                     <tr class="lb-tr">
                         <th class="lb-th-rank">#</th>
@@ -46,10 +46,10 @@
                             {% if p.id == current_user.id %}<span class="lb-span-you">YOU</span>{% endif %}
                             {% if p.id == rival_id %}<span class="lb-rival-tag">RIVAL</span>{% endif %}
                         </td>
-                        <td class="lb-td-lvl">{{ '%.0f' | format(row.points) }}</td>
-                        <td class="lb-td-5">{{ row.daily_rate }}%</td>
-                        <td class="lb-td-6">{{ row.focus_hours }}h</td>
-                        <td class="lb-td-7">
+                        <td class="lb-td-lvl" data-unit="pts">{{ '%.0f' | format(row.points) }}</td>
+                        <td class="lb-td-5" data-label="Dailies">{{ row.daily_rate }}%</td>
+                        <td class="lb-td-6" data-label="Focus">{{ row.focus_hours }}h</td>
+                        <td class="lb-td-7{{ ' lb-td-empty' if p.id == current_user.id }}">
                             {% if p.id == current_user.id %}
                             -
                             {% elif p.id == rival_id %}
@@ -71,7 +71,7 @@
         </div>
         {% else %}
         <div class="lb-div-2">
-            <table class="lb-table">
+            <table class="lb-table lb-alltime">
                 <thead>
                     <tr class="lb-tr">
                         <th class="lb-th-rank">RANK</th>
@@ -99,14 +99,14 @@
                             <span class="lb-span-you">YOU</span>
                             {% endif %}
                         </td>
-                        <td class="lb-td-3">{{ player.title_display or 'None' }}</td>
+                        <td class="lb-td-3" data-label="Title">{{ player.title_display or 'None' }}</td>
                         <td class="lb-td-lvl">LVL {{ player.level }}</td>
-                        <td class="lb-td-4">{{ player.job_class if player.job_class != 'None' else '-' }}</td>
-                        <td class="lb-td-5">{{ player.current_streak }} {{ icon('flame', 'icon-fire') }}</td>
-                        <td class="lb-td-6">{{ player.highest_streak }} {{ icon('trophy', 'icon-gold') }}</td>
-                        <td class="lb-td-7">{{ player.penalties_count }}</td>
-                        <td class="lb-td-8">{{ player.vacation_count }}</td>
-                        <td class="lb-td-9">{{ player.created_at.strftime('%d/%m/%Y') if player.created_at else '-' }}</td>
+                        <td class="lb-td-4" data-label="Class">{{ player.job_class if player.job_class != 'None' else '-' }}</td>
+                        <td class="lb-td-5" data-label="Streak">{{ player.current_streak }} {{ icon('flame', 'icon-fire') }}</td>
+                        <td class="lb-td-6" data-label="Best">{{ player.highest_streak }} {{ icon('trophy', 'icon-gold') }}</td>
+                        <td class="lb-td-7" data-label="Fails">{{ player.penalties_count }}</td>
+                        <td class="lb-td-8" data-label="Away">{{ player.vacation_count }}</td>
+                        <td class="lb-td-9" data-label="Joined">{{ player.created_at.strftime('%d/%m/%Y') if player.created_at else '-' }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

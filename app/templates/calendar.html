@@ -68,5 +68,25 @@
         </div>
     </div>
 
+    <!-- Phones: the grid shows dots, this list shows the quests themselves -->
+    <div class="cal-agenda">
+        {% for day in quest_map | sort %}
+        <div class="cal-agenda-day">
+            <div class="cal-agenda-date">{{ day }} {{ month_name[:3] }}</div>
+            <div class="cal-agenda-items">
+                {% for quest in quest_map[day] %}
+                {% if quest.is_completed %}
+                <div class="cal-div-7">{{ quest.rank }} · {{ quest.title }}</div>
+                {% else %}
+                <a href="/edit_quest/{{ quest.id }}" class="cal-quest{{ ' cal-quest-major' if quest.rank in ['B','A','S'] }}">{{ quest.rank }} · {{ quest.title }}</a>
+                {% endif %}
+                {% endfor %}
+            </div>
+        </div>
+        {% else %}
+        <p class="cal-agenda-empty">No scheduled quests this month.</p>
+        {% endfor %}
+    </div>
+
 </div>
 {% endblock %}
