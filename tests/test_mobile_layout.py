@@ -51,3 +51,9 @@ def test_calendar_has_phone_agenda(auth_client, app):
     db.session.commit()
     page = auth_client.get('/calendar').data.decode()
     assert 'class="cal-agenda"' in page and 'B · Exam day' in page
+
+
+def test_installed_app_uses_solid_status_bar():
+    """black-translucent drew the page under the iPhone status bar, where iOS 26 adds its own shadow band."""
+    layout = (CSS.parent.parent / 'templates' / 'layout.html').read_text()
+    assert 'name="apple-mobile-web-app-status-bar-style" content="black"' in layout

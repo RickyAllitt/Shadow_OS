@@ -21,6 +21,7 @@ body {
     color: var(--color-text-main);
     font-family: var(--font-body);
     min-height: 100vh;
+    min-height: 100dvh;
     background: radial-gradient(circle at center, #111 0%, #000 100%);
     display: flex;
     flex-direction: column;
@@ -792,7 +793,6 @@ body.glitch-theme b {
     padding-right: env(safe-area-inset-right, 0);
     box-sizing: border-box;
     background: #05080c;
-    backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--color-primary-dim);
 }
 
@@ -921,6 +921,10 @@ body.glitch-theme b {
 
     .app-nav-actions {
         gap: 6px;
+    }
+
+    .app-nav-top {
+        padding-top: 6px;
     }
 
     .app-nav-btn {
