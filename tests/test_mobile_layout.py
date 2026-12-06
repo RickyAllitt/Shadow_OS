@@ -57,3 +57,10 @@ def test_installed_app_uses_solid_status_bar():
     """black-translucent drew the page under the iPhone status bar, where iOS 26 adds its own shadow band."""
     layout = (CSS.parent.parent / 'templates' / 'layout.html').read_text()
     assert 'name="apple-mobile-web-app-status-bar-style" content="black"' in layout
+
+
+def test_form_fields_never_trigger_ios_zoom():
+    """iOS Safari zooms in on focus when a field's font is under 16px (the login page did)."""
+    css = (CSS / 'style.css').read_text()
+    block = css[css.index('@media (pointer: coarse)'):]
+    assert 'font-size: max(16px, 1em) !important' in block[:block.index('}\n}')]

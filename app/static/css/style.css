@@ -1745,3 +1745,13 @@ body.glitch-theme b {
 .architect-icon {
     color: var(--color-primary);
 }
+
+/* iOS zooms the page in when a text field under 16px gets focus (and stays zoomed). On touch
+   screens every typing field is at least 16px; !important beats the page-specific input rules. */
+@media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+    select,
+    textarea {
+        font-size: max(16px, 1em) !important;
+    }
+}
