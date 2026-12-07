@@ -2,7 +2,7 @@
 
 const CACHE = 'shadow-os-v3';
 const OFFLINE_URL = '/offline';
-const PRECACHE = [OFFLINE_URL, '/static/icons/icon-192.png'];
+const PRECACHE = [OFFLINE_URL, '/static/icons/icon-192.png?v=2'];
 
 self.addEventListener('install', event => {
     event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(PRECACHE)).then(() => self.skipWaiting()));
@@ -26,7 +26,7 @@ self.addEventListener('push', function (event) {
     // Every push must show a notification: Safari/iOS revoke the subscription after silent pushes.
     if (!event.data) {
         event.waitUntil(self.registration.showNotification('SHADOW OS', {
-            body: 'You have a new System message.', icon: '/static/icons/icon-192.png', data: { url: '/' }
+            body: 'You have a new System message.', icon: '/static/icons/icon-192.png?v=2', data: { url: '/' }
         }));
         return;
     }
@@ -36,8 +36,8 @@ self.addEventListener('push', function (event) {
 
             const options = {
                 body: data.message,
-                icon: '/static/icons/icon-192.png',
-                badge: '/static/icons/badge-72.png',
+                icon: '/static/icons/icon-192.png?v=2',
+                badge: '/static/icons/badge-72.png?v=2',
                 vibrate: [300, 100, 300, 100, 300], // Tripe distinct vibration for mobile
                 requireInteraction: true, // Crucial for mobile: keep in tray until interacted
                 data: {
