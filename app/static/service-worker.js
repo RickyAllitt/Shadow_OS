@@ -1,6 +1,6 @@
 // Shadow OS Service Worker: offline fallback + Web Push
 
-const CACHE = 'shadow-os-v2';
+const CACHE = 'shadow-os-v3';
 const OFFLINE_URL = '/offline';
 const PRECACHE = [OFFLINE_URL, '/static/icons/icon-192.png'];
 

@@ -1707,10 +1707,13 @@ def run_tasks_endpoint():
     return jsonify({'ok': True, 'results': run_due_tasks(current_app._get_current_object())})
 
 
+ICON_VERSION = '2'  # bump when the app icons change, so browsers and phones fetch the new files
+
+
 @bp.route('/manifest.webmanifest')
 def web_manifest():
     """Installable app (PWA) manifest."""
-    icon = lambda name, size, purpose='any': {'src': url_for('static', filename=f'icons/{name}'),
+    icon = lambda name, size, purpose='any': {'src': url_for('static', filename=f'icons/{name}', v=ICON_VERSION),
                                              'sizes': f'{size}x{size}', 'type': 'image/png', 'purpose': purpose}
     manifest = {
         'name': 'Shadow OS',

@@ -274,7 +274,7 @@ def test_manifest_offline_page_and_icons(client, app):
     assert {('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')} <= sizes
     static = os.path.join(app.root_path, 'static')
     for icon in m['icons']:
-        assert os.path.exists(os.path.join(static, icon['src'].split('/static/')[1]))
+        assert os.path.exists(os.path.join(static, icon['src'].split('/static/')[1].split('?')[0]))
     for extra in ('apple-touch-icon.png', 'badge-72.png', 'favicon-32.png'):
         assert os.path.exists(os.path.join(static, 'icons', extra))
     assert b'NO SIGNAL' in client.get('/offline').data
