@@ -64,3 +64,28 @@ def test_form_fields_never_trigger_ios_zoom():
     css = (CSS / 'style.css').read_text()
     block = css[css.index('@media (pointer: coarse)'):]
     assert 'font-size: max(16px, 1em) !important' in block[:block.index('}\n}')]
+
+
+def test_mission_log_shows_the_xp_actually_earned(auth_client, app):
+    from datetime import datetime, timezone
+    from app import services as S
+    with app.app_context():
+        p = Player.query.filter_by(name='AuthUser').first()
+        q = Quest(title='Daily run', rank='C', is_daily=True, xp_reward=0, player=p)
+        old = Quest(title='Old quest', rank='D', xp_reward=0, is_completed=True,
+                    completed_at=datetime.now(timezone.utc), player=p)
+        db.session.add_all([q, old]); db.session.commit()
+        S.process_quest_completion(p, q); db.session.commit()
+        earned = q.xp_reward
+    assert earned > 0                                  # was always "+0 XP" (legacy field, never set)
+    html = auth_client.get('/log').get_data(as_text=True)
+    assert f'+{earned} XP' in html and '+0 XP' not in html
+    assert 'log-c-reward' in html                      # phone card layout hooks
+
+
+def test_profile_columns_stack_on_phones(auth_client, app):
+    with app.app_context():
+        pid = Player.query.filter_by(name='AuthUser').first().id
+    assert 'profile-columns' in auth_client.get(f'/profile/{pid}').get_data(as_text=True)
+    css = (CSS / 'pages.css').read_text()
+    assert '.profile-columns.profile-columns {\n        grid-template-columns: minmax(0, 1fr);' in css

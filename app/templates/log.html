@@ -31,7 +31,7 @@
 
 <div class="panel log-panel">
 
-    <div class="log-div">
+    <div class="log-div log-head">
         <h2 class="log-h2-mission-log">MISSION LOG</h2>
         <a href="{{ url_for('main.dashboard') }}" class="btn-complete log-a-back-dashboard">BACK TO DASHBOARD</a>
     </div>
@@ -50,7 +50,7 @@
         <tbody>
             {% for quest in history %}
             <tr class="log-row">
-                <td class="log-td">
+                <td class="log-td log-c-date">
                     {% if quest.completed_at %}
                     <div class="log-timestamp u-font-small u-color-muted u-text-right">
                         {{ quest.completed_at.strftime('%d %b, %H:%M') }}
@@ -58,24 +58,28 @@
                     -
                     {% endif %}
                 </td>
-                <td class="log-td-2">
+                <td class="log-td-2 log-c-quest">
                     <span class="log-title {{ 'penalty' if quest.is_penalty }}">
                         {{ quest.title }}
                     </span>
                 </td>
-                <td class="log-td-2">
+                <td class="log-td-2 log-c-rank">
                     <span class="rank-badge rank-{{ quest.rank }}">
                         {{ quest.rank }}
                     </span>
                 </td>
-                <td class="log-td-3">
+                <td class="log-td-3 log-c-reward">
                     {% if quest.is_penalty %}
                     <span class="log-span-survival">SURVIVAL</span>
-                    {% else %}
+                    {% elif quest.rank == 'S' and not quest.is_daily %}
+                    <span class="log-span-levelup">LEVEL UP</span>
+                    {% elif quest.xp_reward %}
                     +{{ quest.xp_reward }} XP
+                    {% else %}
+                    <span class="u-color-muted" title="Completed before XP was recorded per quest, or after the daily XP limit">&mdash;</span>
                     {% endif %}
                 </td>
-                <td class="log-td-2">
+                <td class="log-td-2 log-c-status">
                     <span class="log-span-completed">COMPLETED</span>
                 </td>
             </tr>

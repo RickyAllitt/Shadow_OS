@@ -2131,3 +2131,91 @@ tr.lb-row-rival {
         font-size: 0.72rem;
     }
 }
+
+.log-span-levelup.log-span-levelup {
+    color: var(--color-gold);
+    font-weight: bold;
+}
+
+/* ---- Phones: hunter profile stacks, mission log rows become cards ---- */
+@media (max-width: 700px) {
+    .profile-columns.profile-columns {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+    }
+
+    .profile-head.profile-head {
+        align-items: center;
+        gap: 10px;
+    }
+
+    .profile-head h2 {
+        font-size: 1.2rem;
+    }
+
+    .profile-div-7.profile-div-7 {
+        gap: 8px;
+    }
+
+    .profile-div-8.profile-div-8 {
+        gap: 8px;
+    }
+
+    .profile-equipment-grid.profile-equipment-grid {
+        gap: 10px;
+    }
+
+    .profile-div-9.profile-div-9 {
+        padding: 10px 12px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .log-head.log-head {
+        gap: 12px;
+    }
+
+    .log-head h2 {
+        font-size: 1.2rem;
+    }
+
+    .log-head .log-a-back-dashboard {
+        padding: 8px 12px;
+        font-size: 0.8rem;
+        text-align: center;
+    }
+
+    .log-table thead {
+        display: none;
+    }
+
+    .log-table,
+    .log-table tbody {
+        display: block;
+    }
+
+    /* Quest + rank on top; date and reward underneath. Status is always COMPLETED here, so it's dropped. */
+    .log-table .log-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "quest rank" "date reward";
+        align-items: center;
+        gap: 4px 12px;
+        padding: 12px 4px;
+        border-bottom: 1px solid #222;
+    }
+
+    .log-table .log-row td {
+        padding: 0;
+    }
+
+    .log-table .log-c-quest { grid-area: quest; overflow-wrap: anywhere; }
+    .log-table .log-c-rank { grid-area: rank; justify-self: end; }
+    .log-table .log-c-date { grid-area: date; }
+    .log-table .log-c-reward { grid-area: reward; justify-self: end; }
+    .log-table .log-c-status { display: none; }
+
+    .log-table .log-timestamp {
+        text-align: left;
+    }
+}

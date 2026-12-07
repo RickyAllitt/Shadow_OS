@@ -507,6 +507,7 @@ def process_quest_completion(player, quest):
         xp_gain = int(xp_gain * (1 + class_xp_bonus(player)))
 
     add_xp(player, xp_gain)
+    quest.xp_reward = xp_gain  # what this completion actually paid, shown in the Mission Log
     player.gold += base_gold
     player.coins += coin_gain
     # S-RANK REWARD: INSTANT LEVEL UP
