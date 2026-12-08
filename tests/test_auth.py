@@ -83,3 +83,33 @@ def test_production_password_hashing_uses_scrypt(app):
     u = Player(name="ProdHash")
     u.set_password("secret")
     assert u.password_hash.startswith('scrypt:') and u.check_password("secret")
+
+
+def test_login_survives_closing_the_app(client, app):
+    """iOS drops undated cookies when the home-screen app closes; the login cookies must carry an expiry."""
+    from datetime import datetime, timedelta, timezone
+    from app.extensions import db
+    from app.models import Player
+    from tests.utils import get_csrf_from_response
+    with app.app_context():
+        u = Player(name='PhoneUser', setup_complete=True); u.set_password('pw')
+        db.session.add(u); db.session.commit()
+    token = get_csrf_from_response(client.get('/login'))
+    resp = client.post('/login', data={'username': 'PhoneUser', 'password': 'pw', 'csrf_token': token})
+    cookies = {c.split('=', 1)[0]: c for c in resp.headers.getlist('Set-Cookie')}
+    assert 'Expires=' in cookies['session'] and 'Expires=' in cookies['remember_token']
+    exp = client.get_cookie('remember_token').expires
+    assert exp - datetime.now(timezone.utc) > timedelta(days=80)
+
+    # Losing the session cookie (app evicted) still leaves you logged in through the remember cookie
+    client.delete_cookie('session')
+    assert client.get('/').status_code == 200
+
+    # Logout clears both
+    client.get('/logout')
+    assert client.get_cookie('remember_token') is None
+    assert client.get('/').status_code == 302
+
+
+def test_form_tokens_do_not_expire_after_an_hour(app):
+    assert app.config['WTF_CSRF_TIME_LIMIT'] is None

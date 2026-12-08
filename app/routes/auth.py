@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, redirect, url_for, request, flash
+from flask import Blueprint, render_template, redirect, url_for, request, flash, session
 from flask_login import login_user, logout_user, login_required, current_user
 from app.models import Player
 from app.extensions import db
@@ -21,7 +21,8 @@ def login():
             if user.needs_rehash():
                 user.set_password(password)  # Upgrade legacy SHA-256 hash
                 db.session.commit()
-            login_user(user)
+            session.permanent = True        # dated cookie: survives closing the app
+            login_user(user, remember=True) # backup cookie that restores the login if the session one is lost
             flash('System Access Granted.', 'success')
             return redirect(url_for('main.dashboard'))
         else:

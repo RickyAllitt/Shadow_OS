@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 
 # Handle Render's Postgres URL format and TiDB's MySQL format
 database_url = os.environ.get('DATABASE_URL')
@@ -39,3 +40,15 @@ class Config:
     # Hosted MySQL/Postgres (TiDB Serverless) silently drops idle connections: test each one before
     # use and recycle them before the server's idle timeout, instead of failing the next query.
     SQLALCHEMY_ENGINE_OPTIONS = {'pool_pre_ping': True, 'pool_recycle': 280} if database_url else {}
+
+    # Stay logged in on phones. Without an expiry the login cookie only lives for the "browser session",
+    # which iOS ends every time the home-screen app is closed. Both cookies renew on each visit,
+    # so you're only logged out after LOGIN_DAYS without opening the app (or by pressing logout).
+    LOGIN_DAYS = 90
+    PERMANENT_SESSION_LIFETIME = timedelta(days=LOGIN_DAYS)
+    REMEMBER_COOKIE_DURATION = timedelta(days=LOGIN_DAYS)
+    REMEMBER_COOKIE_REFRESH_EACH_REQUEST = True
+    REMEMBER_COOKIE_HTTPONLY = True
+    REMEMBER_COOKIE_SAMESITE = 'Lax'
+    # Form tokens last as long as the login instead of 1 hour (a page left open would fail to submit)
+    WTF_CSRF_TIME_LIMIT = None

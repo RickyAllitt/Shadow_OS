@@ -101,5 +101,17 @@ def test_429_pauses_calls(app, monkeypatch, message, daily):
         assert TheArchitect.assess_rank('Y') is None             # paused: no second request
     assert op.call_count == 1
     pause = db.session.get(ApiUsage, 'pause:all').uses
-    now = datetime.now(timezone.utc).timestamp()
-    assert (pause - now > 3600) == daily
+    now = datetime.now(timezone.utc)
+    if daily:   # paused until Gemini's reset at the next midnight Pacific (can be minutes away, late in the day)
+        local = now.astimezone(B.QUOTA_TZ)
+        reset = B.QUOTA_TZ.localize(datetime(local.year, local.month, local.day) + timedelta(days=1))
+        assert pause == int(reset.timestamp())
+    else:       # a minute
+        assert 0 < pause - now.timestamp() <= 61
+
+
+def test_daily_pause_ends_at_pacific_midnight_even_late_in_the_day(app):
+    late = datetime(2026, 12, 8, 7, 40, tzinfo=timezone.utc)          # 23:40 the day before, Pacific
+    B.quota_exceeded(daily=True, now=late)
+    pause = db.session.get(ApiUsage, 'pause:all').uses
+    assert pause == int(datetime(2026, 12, 8, 8, 0, tzinfo=timezone.utc).timestamp())   # 00:00 PST
