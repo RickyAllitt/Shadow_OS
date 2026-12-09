@@ -442,15 +442,23 @@ body.glitch-theme b {
     left: 0;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     background: #000;
     z-index: 9999;
     display: flex;
     flex-direction: column;
     justify-content: center;
+    /* on a short screen, scroll instead of cutting off the top and the COMPLETE button */
+    justify-content: safe center;
+    overflow-y: auto;
     align-items: center;
     color: var(--color-danger);
     font-family: var(--font-heading);
     text-align: center;
+}
+
+.system-lockdown-overlay > * {
+    flex-shrink: 0;   /* keep full height so the overlay scrolls rather than squashing the boxes */
 }
 
 .glitch-text {
@@ -626,6 +634,15 @@ body.glitch-theme b {
 .modal-content {
     animation: scaleIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
     max-width: 90%;
+}
+
+/* A popup taller than the screen scrolls inside itself; otherwise its top and bottom were unreachable
+   (Settings on phones lost its title and the Delete Account button) */
+.modal-overlay > .modal-content {
+    max-height: 92vh;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 /* Global popup modals (layout.html) */
@@ -1392,6 +1409,14 @@ body.glitch-theme b {
     margin-bottom: 20px;
 }
 
+/* Same as the New Quest popup: two date-time pickers side by side cut the date off on phones */
+@media (max-width: 520px) {
+    .form-row-20-tight.form-row-20-tight:not(.metric-row) {
+        flex-direction: column;
+        gap: 15px;
+    }
+}
+
 .edit-date.edit-date {
     width: 100%;
     padding: 10px;
@@ -1581,6 +1606,13 @@ body.glitch-theme b {
     margin-bottom: 20px;
 }
 
+/* Difficulty + Attribute side by side cut "AUTO DETECT" off on phones: stack them */
+@media (max-width: 480px) {
+    .form-row-15-loose.form-row-15-loose {
+        flex-direction: column;
+    }
+}
+
 .addquest-select.addquest-select {
     width: 100%;
     padding: 8px;
@@ -1756,6 +1788,18 @@ body.glitch-theme b {
     }
 }
 
+/* Small outlined buttons were ~21px tall: too small to tap reliably on a phone */
+@media (pointer: coarse) {
+    button.btn-small {
+        min-height: 32px;
+    }
+
+    a.btn-small {
+        padding-top: 7px;
+        padding-bottom: 7px;
+    }
+}
+
 /* Hardcore runs: pick a length, then locked in */
 .hardcore-start {
     display: flex;
@@ -1809,4 +1853,20 @@ body.glitch-theme b {
     font-weight: 800;
     letter-spacing: 1px;
     white-space: nowrap;
+}
+
+/* Two buttons side by side at the bottom of a popup (Cancel / Confirm) */
+.modal-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.modal-actions > * {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.modal-actions > form > button {
+    width: 100%;
+    height: 100%;
 }

@@ -311,3 +311,19 @@ def test_delete_account(auth_client, app):
     page = auth_client.post('/delete_account', data={'csrf_token': token}, follow_redirects=True).data
     assert b'Account Deleted' in page
     assert Player.query.filter_by(name='AuthUser').count() == 0
+
+
+def test_growth_chart_shows_the_latest_30_days(auth_client, app):
+    """asc + limit(30) showed the first 30 days ever, so the chart froze after a month of use."""
+    import re
+    p = me()
+    today = datetime.now(timezone.utc).date()
+    for i in range(45):
+        db.session.add(DailySnapshot(player_id=p.id, date=today - timedelta(days=i), level=1, xp=0,
+                                     total_stats=1000 - i, quests_completed=0))
+    db.session.commit()
+    page = auth_client.get('/analytics').get_data(as_text=True)
+    labels = re.search(r'labels: (\[[^\]]*\])', page[page.index('new Chart(ctxGrowth'):]).group(1)
+    assert today.strftime('%d/%m') in labels and (today - timedelta(days=29)).strftime('%d/%m') in labels
+    assert (today - timedelta(days=30)).strftime('%d/%m') not in labels
+    assert labels.index((today - timedelta(days=29)).strftime('%d/%m')) < labels.index(today.strftime('%d/%m'))

@@ -1,0 +1,18 @@
+Fix layout issues across phone and PC
+
+- Penalty and vacation screens: moved out of the page container (the debuff
+  flicker effect shifted them 85px and cut them off on phones); they now
+  scroll if the screen is short.
+- Popups: limited to the screen height and scroll inside; delete-account and
+  clear-logs buttons no longer wrap.
+- Shared u-* utility classes moved to utilities.css and loaded on every page
+  (several pages used classes that only existed in dashboard.css).
+- Dashboard: equipment grid and long quest titles fit on phones.
+- Inventory: EQUIP / UNEQUIP / USE are proper buttons that stay on the right.
+- Shop: MARK CLAIMED stays on one line; reward delete button is easier to tap.
+- Edit quest: start and due date pickers stack on phones (dates were cut off).
+- Small buttons are at least 32px tall on touch screens.
+- Analytics: the growth chart shows the latest 30 days (it showed the first
+  30 days ever, so it stopped moving after a month), with short dates.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

@@ -546,8 +546,20 @@
 }
 
 .inv-div-2.inv-div-2 {
-    flex: 1 1 auto;
-    min-width: 200px;
+    flex: 1 1 0;
+    min-width: 0;          /* the name wraps; the button stays on the right */
+}
+
+.inv-action {
+    flex: 0 0 auto;
+}
+
+.inv-button.inv-button {
+    min-width: 92px;
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 0.85em;
+    letter-spacing: 1px;
 }
 
 .inv-span.inv-span {
@@ -563,7 +575,8 @@
     color: var(--color-primary);
     font-weight: bold;
     vertical-align: middle;
-    margin-left: 10px;
+    margin-left: 6px;
+    white-space: nowrap;
 }
 
 .inv-div-3.inv-div-3 {
@@ -1325,6 +1338,7 @@
     padding: 2px 5px;
     border-radius: 4px;
     color: gold;
+    white-space: nowrap;
 }
 
 .title-span-equipped.title-span-equipped {
@@ -1585,7 +1599,6 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    flex-wrap: wrap;
     gap: 10px;
 }
 
@@ -1799,6 +1812,15 @@ tr.lb-row-rival {
     color: #999;
 }
 
+/* the name wraps, the button keeps one line */
+.redeem-row > span {
+    min-width: 0;
+}
+
+.redeem-row button {
+    white-space: nowrap;
+}
+
 .reward-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -1829,8 +1851,8 @@ tr.lb-row-rival {
 
 .reward-delete {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 0;
+    right: 0;
 }
 
 .reward-delete button {
@@ -1838,6 +1860,11 @@ tr.lb-row-rival {
     border: none;
     color: #666;
     cursor: pointer;
+    /* big enough to tap on a phone */
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
 }
 
 .reward-delete button:hover {

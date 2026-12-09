@@ -245,115 +245,8 @@
     box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
 }
 
-/* UTILITIES */
-.u-width-100 {
-    width: 100%;
-}
+/* Utility classes (u-*) live in utilities.css, loaded on every page */
 
-.u-text-center {
-    text-align: center;
-}
-
-.u-text-strikethrough {
-    text-decoration: line-through;
-}
-
-.u-flex {
-    display: flex;
-}
-
-.u-flex-column {
-    display: flex;
-    flex-direction: column;
-}
-
-.u-align-center {
-    align-items: center;
-}
-
-.u-justify-between {
-    justify-content: space-between;
-}
-
-.u-gap-10 {
-    gap: 10px;
-}
-
-.u-gap-15 {
-    gap: 15px;
-}
-
-.u-mt-5 {
-    margin-top: 5px;
-}
-
-.u-mt-10 {
-    margin-top: 10px;
-}
-
-.u-mt-20 {
-    margin-top: 20px;
-}
-
-.u-mt-30 {
-    margin-top: 30px;
-}
-
-.u-mt-50 {
-    margin-top: 50px;
-}
-
-.u-mb-5 {
-    margin-bottom: 5px;
-}
-
-.u-mb-10 {
-    margin-bottom: 10px;
-}
-
-.u-mb-20 {
-    margin-bottom: 20px;
-}
-
-.u-font-small {
-    font-size: 0.8em;
-}
-
-.u-font-bold {
-    font-weight: bold;
-}
-
-.u-color-gold {
-    color: var(--color-gold);
-}
-
-.u-color-purple {
-    color: var(--color-purple-light);
-}
-
-.u-color-cyan {
-    color: cyan;
-}
-
-.u-color-white {
-    color: #fff;
-}
-
-.u-color-muted {
-    color: #888;
-}
-
-.u-color-danger {
-    color: var(--color-danger);
-}
-
-.u-color-ccc {
-    color: #ccc;
-}
-
-.u-opacity-05 {
-    opacity: 0.5;
-}
 
 .xp-bar-container {
     background: #111;
@@ -569,11 +462,15 @@
     left: 0;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     background: #000;
     z-index: 8000;
     display: flex;
     flex-direction: column;
     justify-content: center;
+    justify-content: safe center;   /* short screens scroll instead of cutting off the top */
+    overflow-y: auto;
+    padding: 20px 0;
     align-items: center;
     color: red;
     box-sizing: border-box;
@@ -840,8 +737,11 @@
 
 .quest-title-text.quest-title-text {
     font-weight: bold;
-    word-wrap: break-word;
+    overflow-wrap: anywhere;
     margin: 0;
+    /* a long title wraps beside the rank badge instead of dropping below it */
+    flex: 1 1 10em;
+    min-width: 0;
 }
 
 .quest-date.quest-date {
@@ -1387,9 +1287,9 @@
         white-space: nowrap;
     }
 
-    /* equipment: one row of four */
+    /* equipment: two by two (item names and UNEQUIP don't fit four across) */
     .equipment-grid.equipment-grid {
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 6px;
         margin-bottom: 12px;
     }

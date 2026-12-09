@@ -1,0 +1,141 @@
+/* Utility classes used across templates. Loaded on every page, after style.css and pages.css. */
+
+.u-width-100 {
+    width: 100%;
+}
+
+.u-display-block {
+    display: block;
+}
+
+.u-text-center {
+    text-align: center;
+}
+
+.u-text-strikethrough {
+    text-decoration: line-through;
+}
+
+.u-flex {
+    display: flex;
+}
+
+.u-flex-column {
+    display: flex;
+    flex-direction: column;
+}
+
+.u-align-center {
+    align-items: center;
+}
+
+.u-justify-between {
+    justify-content: space-between;
+}
+
+.u-gap-10 {
+    gap: 10px;
+}
+
+.u-gap-15 {
+    gap: 15px;
+}
+
+.u-mt-5 {
+    margin-top: 5px;
+}
+
+.u-mt-10 {
+    margin-top: 10px;
+}
+
+.u-mt-20 {
+    margin-top: 20px;
+}
+
+.u-mt-30 {
+    margin-top: 30px;
+}
+
+.u-mt-50 {
+    margin-top: 50px;
+}
+
+.u-mb-5 {
+    margin-bottom: 5px;
+}
+
+.u-mb-10 {
+    margin-bottom: 10px;
+}
+
+.u-mb-20 {
+    margin-bottom: 20px;
+}
+
+.u-font-small {
+    font-size: 0.8em;
+}
+
+.u-font-bold {
+    font-weight: bold;
+}
+
+.u-color-gold {
+    color: var(--color-gold);
+}
+
+.u-color-purple {
+    color: var(--color-purple-light);
+}
+
+.u-color-cyan {
+    color: cyan;
+}
+
+.u-color-white {
+    color: #fff;
+}
+
+.u-color-muted {
+    color: #888;
+}
+
+.u-color-danger {
+    color: var(--color-danger);
+}
+
+.u-color-ccc {
+    color: #ccc;
+}
+
+.u-opacity-05 {
+    opacity: 0.5;
+}
+
+/* These were used in templates but never had CSS */
+.u-flex-wrap { flex-wrap: wrap; }
+.u-flex-grow-1 { flex-grow: 1; }
+.u-gap-20 { gap: 20px; }
+.u-mt-15 { margin-top: 15px; }
+.u-mb-30 { margin-bottom: 30px; }
+.u-ml-10 { margin-left: 10px; }
+.u-margin-10-0 { margin: 10px 0; }
+.u-padding-0 { padding: 0; }
+.u-padding-10 { padding: 10px; }
+.u-padding-15 { padding: 15px; }
+.u-padding-bottom-10px { padding-bottom: 10px; }
+.u-max-width-500 { max-width: 500px; }
+.u-text-right { text-align: right; }
+.u-text-align-center { text-align: center; }
+.u-text-decoration-none { text-decoration: none; }
+.u-text-transform-uppercase { text-transform: uppercase; }
+.u-font-style-italic { font-style: italic; }
+.u-color-primary { color: var(--color-primary); }
+.u-color-555 { color: #555; }
+.u-border-danger { border: 1px solid var(--color-danger); }
+.u-border-bottom-primary-dim { border-bottom: 1px solid var(--color-primary-dim); }
+.u-padding-20 { padding: 20px; }
+.u-width-80 { width: 80%; }
+.u-font-size-1-2rem { font-size: 1.2rem; }
+.u-font-size-2rem { font-size: 2rem; }

@@ -1308,7 +1308,8 @@ def arise_route(quest_id):
 @login_required
 def analytics():
     # Fetch snapshots
-    snapshots = DailySnapshot.query.filter_by(player_id=current_user.id).order_by(DailySnapshot.date.asc()).limit(30).all()
+    # The newest 30 days, oldest first (asc + limit took the FIRST 30 days ever, so the chart froze after a month)
+    snapshots = DailySnapshot.query.filter_by(player_id=current_user.id).order_by(DailySnapshot.date.desc()).limit(30).all()[::-1]
     
     # Heatmap Data (Last 365 Days)
     one_year_ago = datetime.now(timezone.utc).date() - timedelta(days=365)
@@ -1319,7 +1320,7 @@ def analytics():
     activity_map = {s.date.strftime('%Y-%m-%d'): s.quests_completed for s in year_snapshots}
     
     # Prepare data for Chart.js
-    dates = [s.date.strftime('%Y-%m-%d') for s in snapshots]
+    dates = [s.date.strftime('%d/%m') for s in snapshots]
     
     # Growth metric: Total Stats (Sum of all attributes) - Shows daily effort better than Level
     growth_data = [s.total_stats for s in snapshots]
@@ -1329,7 +1330,7 @@ def analytics():
          
     # If no snapshots yet, provide current state as a single point
     if not snapshots:
-        dates = [datetime.now().strftime('%Y-%m-%d')]
+        dates = [datetime.now().strftime('%d/%m')]
         # Calculate current total stats
         current_total = current_user.strength + current_user.intelligence + current_user.agility + current_user.vitality + current_user.sense
         growth_data = [current_total]

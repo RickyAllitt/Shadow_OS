@@ -20,6 +20,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/pages.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
 
     <!-- VFX & Audio -->
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
@@ -106,6 +107,7 @@
         class="system-container {% if current_user.is_authenticated and current_user.in_penalty_zone and request.endpoint == 'main.dashboard' %}penalty-mode{% endif %}">
         {% block content %}{% endblock %}
     </div>
+    {% block overlay %}{% endblock %}
 
 
     {% if current_user.is_authenticated %}
@@ -250,11 +252,11 @@
                 All progress, stats, and items will be lost forever.
             </p>
 
-            <div class="u-flex u-justify-between u-gap-10">
+            <div class="modal-actions">
                 <button onclick="document.getElementById('deleteAccountModal').style.display='none'"
-                    class="btn-complete u-width-50">CANCEL</button>
+                    class="btn-complete">CANCEL</button>
 
-                <form action="{{ url_for('auth.delete_account') }}" method="POST" class="u-width-50">
+                <form action="{{ url_for('auth.delete_account') }}" method="POST">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn-danger u-width-100 btn-danger-solid">
                         CONFIRM DELETE
@@ -291,11 +293,11 @@
             <p class="u-mb-20 u-text-center clear-logs-text">
                 Erase all system logs?
             </p>
-            <div class="u-flex u-justify-between u-gap-20 clear-logs-actions">
+            <div class="modal-actions clear-logs-actions">
                 <button
                     onclick="document.getElementById('clearLogsModal').style.display='none'; document.getElementById('notificationInboxModal').style.display='flex';"
-                    class="btn-complete u-width-50 btn-clear-cancel">CANCEL</button>
-                <button onclick="executeClearNotifications()" class="btn-complete u-width-50 btn-clear-ok">OK</button>
+                    class="btn-complete btn-clear-cancel">CANCEL</button>
+                <button onclick="executeClearNotifications()" class="btn-complete btn-clear-ok">OK</button>
             </div>
         </div>
     </div>

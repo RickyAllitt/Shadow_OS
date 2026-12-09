@@ -4,98 +4,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/progression.css') }}">
 
-{% if player.is_on_vacation %}
-<div class="vacation-overlay vacation-frame">
-</div>
-<div class="vacation-banner vacation-banner">
-    SYSTEM FROZEN
-</div>
-
-<div class="vacation-controls vacation-controls-bar">
-    <form action="{{ url_for('main.end_vacation_route') }}" method="POST">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="btn-action btn-vacation-end">
-            RESUME OPERATIONS
-        </button>
-    </form>
-</div>
-{% endif %}
-
-
-{% if player.in_penalty_zone %}
-<div class="system-lockdown-overlay penalty-screen">
-    
-    <script>
-        // Force the viewport to the top and lock scrolling so the penalty screen stays perfectly centered
-        document.body.style.overflow = 'hidden';
-        window.scrollTo(0, 0);
-    </script>
-
-    <div class="glitch-text penalty-title">SYSTEM
-        FAILURE</div>
-    <p class="u-mt-20 u-font-size-1-2rem u-color-white penalty-subtitle">PENALTY
-        QUEST REQUIRED</p>
-    <div class="u-border-danger u-padding-20 u-mt-30 u-width-80 u-max-width-500">
-        <h3 class="u-color-danger penalty-objective-heading">OBJECTIVE:
-            SURVIVE</h3>
-        <p class="u-color-ccc u-margin-10-0 penalty-objective-text">Complete the specific
-            Penalty Quest to restore system functionality.</p>
-        {% set penalty_quest = scheduled | selectattr('is_penalty', 'equalto', true) | first %}
-        {% if penalty_quest %}
-        <div class="penalty-quest-card">
-            <div class="u-font-bold u-font-size-2rem u-mb-20 penalty-quest-title">{{
-                penalty_quest.title }}</div>
-            <div id="penalty-timer" class="u-mt-5 u-font-small u-mb-20 penalty-timer"
-
-                data-due="{{ penalty_quest.due_date | utc_iso }}">
-                TIME REMAINING: CALCULATING...</div>
-            {% if penalty_quest.due_date %}
-            <div class="u-font-small u-color-muted u-mb-20">DEADLINE: {{ penalty_quest.due_date | game_time('%d/%m %H:%M') }} (your time)</div>
-            {% endif %}
-            <a href="/complete/{{ penalty_quest.id }}"
-                class="btn-complete-penalty u-text-decoration-none u-display-block btn-penalty-spaced">COMPLETE
-                PENALTY</a>
-        </div>
-        <script>
-            (function () {
-                const timerEl = document.getElementById('penalty-timer');
-                const dueStr = timerEl.getAttribute('data-due');
-                if (!dueStr) {
-                    timerEl.innerText = "TIME REMAINING: IMMEDIATE";
-                    return;
-                }
-
-                const dueDate = new Date(dueStr);
-
-                function updateTimer() {
-                    const now = new Date();
-                    const diff = dueDate - now;
-
-                    if (diff <= 0) {
-                        timerEl.innerText = "TIME REMAINING: EXPIRED (FAILURE IMMINENT)";
-                        timerEl.style.color = "red";
-                        return;
-                    }
-
-                    const hours = Math.floor(diff / (1000 * 60 * 60));
-                    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-
-                    const hStr = hours.toString().padStart(2, '0');
-                    const mStr = minutes.toString().padStart(2, '0');
-                    const sStr = seconds.toString().padStart(2, '0');
-
-                    timerEl.innerText = `TIME REMAINING: ${hStr}:${mStr}:${sStr}`;
-                }
-
-                updateTimer(); // Initial call
-                setInterval(updateTimer, 1000);
-            })();
-        </script>
-        {% endif %}
-    </div>
-</div>
-{% endif %}
+{# Vacation and penalty overlays are in the "overlay" block below #}
 
 <header class="system-header dashboard-header">
     <div class="profile-info">
@@ -839,4 +748,101 @@
         });
     });
 </script>
+{% endblock %}
+
+{% block overlay %}
+{# Full-screen overlays render outside .system-container: its debuff filter would make
+   position:fixed relative to the container instead of the screen (cut off on short screens). #}
+{% if player.is_on_vacation %}
+<div class="vacation-overlay vacation-frame">
+</div>
+<div class="vacation-banner vacation-banner">
+    SYSTEM FROZEN
+</div>
+
+<div class="vacation-controls vacation-controls-bar">
+    <form action="{{ url_for('main.end_vacation_route') }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn-action btn-vacation-end">
+            RESUME OPERATIONS
+        </button>
+    </form>
+</div>
+{% endif %}
+
+
+{% if player.in_penalty_zone %}
+<div class="system-lockdown-overlay penalty-screen">
+    
+    <script>
+        // Force the viewport to the top and lock scrolling so the penalty screen stays perfectly centered
+        document.body.style.overflow = 'hidden';
+        window.scrollTo(0, 0);
+    </script>
+
+    <div class="glitch-text penalty-title">SYSTEM
+        FAILURE</div>
+    <p class="u-mt-20 u-font-size-1-2rem u-color-white penalty-subtitle">PENALTY
+        QUEST REQUIRED</p>
+    <div class="u-border-danger u-padding-20 u-mt-30 u-width-80 u-max-width-500">
+        <h3 class="u-color-danger penalty-objective-heading">OBJECTIVE:
+            SURVIVE</h3>
+        <p class="u-color-ccc u-margin-10-0 penalty-objective-text">Complete the specific
+            Penalty Quest to restore system functionality.</p>
+        {% set penalty_quest = scheduled | selectattr('is_penalty', 'equalto', true) | first %}
+        {% if penalty_quest %}
+        <div class="penalty-quest-card">
+            <div class="u-font-bold u-font-size-2rem u-mb-20 penalty-quest-title">{{
+                penalty_quest.title }}</div>
+            <div id="penalty-timer" class="u-mt-5 u-font-small u-mb-20 penalty-timer"
+
+                data-due="{{ penalty_quest.due_date | utc_iso }}">
+                TIME REMAINING: CALCULATING...</div>
+            {% if penalty_quest.due_date %}
+            <div class="u-font-small u-color-muted u-mb-20">DEADLINE: {{ penalty_quest.due_date | game_time('%d/%m %H:%M') }} (your time)</div>
+            {% endif %}
+            <a href="/complete/{{ penalty_quest.id }}"
+                class="btn-complete-penalty u-text-decoration-none u-display-block btn-penalty-spaced">COMPLETE
+                PENALTY</a>
+        </div>
+        <script>
+            (function () {
+                const timerEl = document.getElementById('penalty-timer');
+                const dueStr = timerEl.getAttribute('data-due');
+                if (!dueStr) {
+                    timerEl.innerText = "TIME REMAINING: IMMEDIATE";
+                    return;
+                }
+
+                const dueDate = new Date(dueStr);
+
+                function updateTimer() {
+                    const now = new Date();
+                    const diff = dueDate - now;
+
+                    if (diff <= 0) {
+                        timerEl.innerText = "TIME REMAINING: EXPIRED (FAILURE IMMINENT)";
+                        timerEl.style.color = "red";
+                        return;
+                    }
+
+                    const hours = Math.floor(diff / (1000 * 60 * 60));
+                    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+                    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+
+                    const hStr = hours.toString().padStart(2, '0');
+                    const mStr = minutes.toString().padStart(2, '0');
+                    const sStr = seconds.toString().padStart(2, '0');
+
+                    timerEl.innerText = `TIME REMAINING: ${hStr}:${mStr}:${sStr}`;
+                }
+
+                updateTimer(); // Initial call
+                setInterval(updateTimer, 1000);
+            })();
+        </script>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
 {% endblock %}
