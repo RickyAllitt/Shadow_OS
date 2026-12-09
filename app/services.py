@@ -54,6 +54,8 @@ TITLE_DEFINITIONS = [
      'unlock_condition': 'shadow_grade', 'unlock_value': 3, 'buff': {'stat': ('sense', 3)}},
     {'name': "Ascendant", 'description': "Ascend for the first time.",
      'unlock_condition': 'ascension', 'unlock_value': 1, 'buff': {'xp': 0.10}},
+    {'name': "Unbreakable", 'description': "Complete a 30-day Hardcore run.",
+     'unlock_condition': 'hardcore_days', 'unlock_value': 30, 'buff': {'xp': 0.05}},
 ]
 _TITLE_BUFFS = {t['name']: t['buff'] for t in TITLE_DEFINITIONS}
 _STAT_LABELS = {'strength': 'STR', 'intelligence': 'INT', 'agility': 'AGI', 'vitality': 'VIT', 'sense': 'SNS'}
@@ -76,7 +78,7 @@ def xp_multiplier(player):
     """Sleep condition x equipped title XP bonus x Hardcore bonus."""
     from app.loot import set_xp_bonus
     from app.progression import ASCENSION_XP_BONUS
-    hardcore = 1 + HARDCORE_XP_BONUS if getattr(player, 'hardcore', False) else 1
+    hardcore = 1 + hardcore_xp_bonus(player)
     ascension = 1 + ASCENSION_XP_BONUS * (getattr(player, 'ascensions', 0) or 0)
     return (condition_xp_multiplier(player) * (1 + active_title_buff(player).get('xp', 0)) * hardcore
             * (1 + set_xp_bonus(player)) * ascension)
@@ -165,6 +167,7 @@ def seed_database():
     db.session.commit()
 
 from datetime import datetime, timedelta, timezone
+import math
 import pytz
 
 GAME_TIMEZONE = pytz.timezone('Europe/Madrid')
@@ -358,7 +361,12 @@ RANK_LEVEL_SHARE = {'B': 0.05, 'A': 0.15}
 
 # --- ACCOUNTABILITY ---
 XP_DEBT_SHARE = 0.5        # failed penalty (normal mode): owe half a level, capped at one level
-HARDCORE_XP_BONUS = 0.10   # opt-in Hardcore: +10% XP, but a failed penalty costs one level
+HARDCORE_XP_BONUS = 0.10   # Hardcore runs started before run lengths existed (open-ended)
+# Hardcore runs: pick a length and you're locked in until it ends. A failed penalty costs one level.
+# Longer runs pay a bigger XP bonus while active, and finishing pays XP (a share of your current
+# level) plus Gold.  days: (XP bonus while active, finish XP as a share of the level, finish Gold)
+HARDCORE_RUNS = {7: (0.10, 0.25, 200), 14: (0.15, 0.50, 400), 30: (0.20, 1.00, 1000),
+                 60: (0.25, 1.50, 2000), 90: (0.30, 2.00, 3000)}
 FREEZE_EVERY_DAYS = 7      # earn a streak freeze every 7-day streak...
 MAX_STREAK_FREEZES = 2     # ...and bank at most this many
 
@@ -401,20 +409,83 @@ def apply_xp_debt(player):
     return player.xp_debt
 
 
-def set_hardcore(player, enabled):
+def hardcore_xp_bonus(player):
+    if not getattr(player, 'hardcore', False):
+        return 0
+    return HARDCORE_RUNS.get(player.hardcore_days, (HARDCORE_XP_BONUS,))[0]
+
+
+def _utc(dt):
+    return dt.replace(tzinfo=timezone.utc) if dt and dt.tzinfo is None else dt
+
+
+def hardcore_days_left(player, now=None):
+    """Whole days left in the current run (counting today), or None if not in a timed run."""
+    if not (player.hardcore and player.hardcore_until):
+        return None
+    left = (_utc(player.hardcore_until) - (now or datetime.now(timezone.utc))).total_seconds()
+    return max(0, math.ceil(left / 86400))
+
+
+def hardcore_finish_reward(player, days):
+    _, level_share, gold = HARDCORE_RUNS[days]
+    return int(round(player.xp_required * level_share, -1)), gold
+
+
+def set_hardcore(player, enabled, days=None, now=None):
+    now = now or datetime.now(timezone.utc)
     if enabled:
         if player.hardcore:
             return False, "Hardcore mode is already active."
+        if days not in HARDCORE_RUNS:
+            return False, "Choose how long your Hardcore run lasts."
         if player.in_penalty_zone:
             return False, "Clear the Penalty Zone before entering Hardcore mode."
-        player.hardcore, player.hardcore_since = True, datetime.now(timezone.utc)
+        if player.is_on_vacation:
+            return False, "End your vacation before entering Hardcore mode."
+        player.hardcore, player.hardcore_since = True, now
+        player.hardcore_days, player.hardcore_until = days, now + timedelta(days=days)
         db.session.commit()
-        return True, "💀 HARDCORE MODE ENGAGED. +10% XP. A failed penalty now costs a level."
+        bonus = int(HARDCORE_RUNS[days][0] * 100)
+        return True, (f"💀 HARDCORE MODE ENGAGED FOR {days} DAYS. +{bonus}% XP. A failed penalty now costs a level. "
+                      f"There is no way out until {player.hardcore_until.astimezone(player_tz(player)).strftime('%d %b, %H:%M')}.")
     if not player.hardcore:
         return False, "Hardcore mode is not active."
-    player.hardcore, player.hardcore_since = False, None
+    if player.hardcore_until and now < _utc(player.hardcore_until):
+        left = hardcore_days_left(player, now)
+        return False, f"💀 You committed to {player.hardcore_days} days. {left} day{'s' if left != 1 else ''} to go."
+    _clear_hardcore(player)
     db.session.commit()
-    return True, "Hardcore mode disabled. Your Hardcore streak has ended."
+    return True, "Hardcore mode disabled."
+
+
+def _clear_hardcore(player):
+    player.hardcore, player.hardcore_since, player.hardcore_until, player.hardcore_days = False, None, None, None
+
+
+def check_hardcore_end(player, now=None):
+    """Finish a Hardcore run whose time is up: pay the reward and leave Hardcore. Returns messages."""
+    now = now or datetime.now(timezone.utc)
+    if not (player.hardcore and player.hardcore_until) or now < _utc(player.hardcore_until):
+        return []
+    days = player.hardcore_days if player.hardcore_days in HARDCORE_RUNS else None
+    msgs = []
+    if days:
+        xp, gold = hardcore_finish_reward(player, days)
+        add_xp(player, xp)
+        player.gold = (player.gold or 0) + gold
+        player.hardcore_runs = (player.hardcore_runs or 0) + 1
+        player.hardcore_best = max(player.hardcore_best or 0, days)
+        msgs.append(f"💀 HARDCORE RUN COMPLETE: {days} DAYS SURVIVED. +{xp:,} XP, +{gold:,} Gold.")
+    _clear_hardcore(player)
+    seen, level = len(getattr(player, 'new_titles', [])), player.level
+    process_level_up(player)
+    check_title_unlocks(player)
+    if player.level > level:
+        msgs.append(f"LEVEL UP: Lv {player.level}.")
+    msgs += [f"TITLE UNLOCKED: {t}" for t in getattr(player, 'new_titles', [])[seen:]]
+    db.session.commit()
+    return msgs
 
 def process_level_up(player):
     """ Handles level up logic, stats, class evolution, rank up, and titles. """
@@ -1040,6 +1111,8 @@ def check_title_unlocks(player):
             unlocked = max_grade(player) >= t.unlock_value
         elif t.unlock_condition == 'ascension':
             unlocked = (player.ascensions or 0) >= t.unlock_value
+        elif t.unlock_condition == 'hardcore_days':
+            unlocked = (player.hardcore_best or 0) >= t.unlock_value
                 
         if unlocked:
             assoc = PlayerTitle(player=player, title=t)
@@ -1330,7 +1403,10 @@ def start_vacation(player, days):
     Can only be used once a month.
     """
     now = datetime.now(timezone.utc)
-    
+
+    if player.hardcore and player.hardcore_until and now < _utc(player.hardcore_until):
+        return False, "HARDCORE: no vacations until your run ends."
+
     # Check monthly limit
     if player.last_vacation_date:
         if player.last_vacation_date.month == now.month and player.last_vacation_date.year == now.year:

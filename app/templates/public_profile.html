@@ -25,7 +25,11 @@
                         {{ player.name }}</div>
                     {% if player.hardcore %}
                     <div class="hardcore-tag" title="Hardcore since {{ player.hardcore_since.strftime('%d/%m/%Y') if player.hardcore_since }}">
-                        {{ icon('skull') }} HARDCORE{% if player.hardcore_since %} · since {{ player.hardcore_since.strftime('%d %b %Y') }}{% endif %}</div>
+                        {% set hc_left = hardcore_days_left(player) %}
+                        {{ icon('skull') }} HARDCORE{% if hc_left is not none %} · day {{ player.hardcore_days - hc_left + 1 }} of {{ player.hardcore_days }}{% elif player.hardcore_since %} · since {{ player.hardcore_since.strftime('%d %b %Y') }}{% endif %}</div>
+                    {% endif %}
+                    {% if player.hardcore_runs %}
+                    <div class="hardcore-tag">{{ icon('skull') }} {{ player.hardcore_runs }} HARDCORE RUN{{ 'S' if player.hardcore_runs != 1 }} COMPLETED · longest {{ player.hardcore_best }} days</div>
                     {% endif %}
                     <div class="profile-div-5">
                         {{ player.title_display }}

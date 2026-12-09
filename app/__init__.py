@@ -60,7 +60,11 @@ def register_template_filters(app):
         return Markup(f'<svg class="icon icon-{name} {escape(cls)}" {a11y}><use href="{href}"></use></svg>')
 
     from datetime import timezone
-    from app.services import GAME_TIMEZONE
+    from app.services import GAME_TIMEZONE, HARDCORE_RUNS, hardcore_days_left, hardcore_finish_reward
+
+    app.add_template_global(HARDCORE_RUNS, 'hardcore_runs')
+    app.add_template_global(hardcore_days_left)
+    app.add_template_global(hardcore_finish_reward)
 
     def _as_utc(dt):
         return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)

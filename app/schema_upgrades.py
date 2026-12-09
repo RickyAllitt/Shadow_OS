@@ -194,6 +194,11 @@ def run_schema_upgrades():
     _add_column('player', 'streak_freezes', 'INTEGER DEFAULT 0')
     _add_column('player', 'hardcore', 'BOOLEAN DEFAULT FALSE')
     _add_column('player', 'hardcore_since', 'DATETIME')
+    # Hardcore runs: a chosen length you're locked into, with a reward for finishing
+    _add_column('player', 'hardcore_until', 'DATETIME')
+    _add_column('player', 'hardcore_days', 'INTEGER')
+    _add_column('player', 'hardcore_runs', 'INTEGER DEFAULT 0')
+    _add_column('player', 'hardcore_best', 'INTEGER DEFAULT 0')
     # Per-player timezone and reminder time
     _add_column('player', 'timezone', "VARCHAR(50) DEFAULT 'Europe/Madrid'")
     _add_column('player', 'reminder_time', "VARCHAR(5) DEFAULT '18:00'")

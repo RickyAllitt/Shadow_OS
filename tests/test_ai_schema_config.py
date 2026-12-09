@@ -310,3 +310,6 @@ def test_admin_sql_script_matches_models():
                 'metric_target', 'metric_unit'):
         assert f'ADD COLUMN IF NOT EXISTS {col} ' in sql, col
     assert 'scripts/sql/2026-11-24_schema_update_mysql.sql' in schema_upgrades.ADMIN_SQL_HINT
+    later = (pathlib.Path(__file__).parent.parent / 'scripts/sql/2026-12-09_hardcore_runs_mysql.sql').read_text()
+    for col in ('hardcore_until', 'hardcore_days', 'hardcore_runs', 'hardcore_best'):
+        assert f'ADD COLUMN IF NOT EXISTS {col} ' in later, col

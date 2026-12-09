@@ -161,17 +161,58 @@
             </form>
 
             <div class="u-mb-20 u-padding-10 settings-row hardcore-setting">
+                {% set hc_left = hardcore_days_left(current_user) %}
+                {% if current_user.hardcore and hc_left is not none %}
+                {# Timed run: locked in until it ends #}
+                {% set hc_xp, hc_gold = hardcore_finish_reward(current_user, current_user.hardcore_days) %}
+                <div class="u-flex u-justify-between u-align-center">
+                    <span>{{ icon('skull', 'icon-danger') }} Hardcore Mode</span>
+                    <span class="hardcore-lock">{{ icon('lock') }} {{ hc_left }}D LEFT</span>
+                </div>
+                <p class="hardcore-note">{{ current_user.hardcore_days }}-day run, ends {{ current_user.hardcore_until|game_time('%d %b, %H:%M') }}.
+                    +{{ (hardcore_runs[current_user.hardcore_days][0] * 100)|int }}% XP until then. Finish it for
+                    <strong>+{{ '{:,}'.format(hc_xp) }} XP</strong> and <strong>+{{ '{:,}'.format(hc_gold) }} Gold</strong>.</p>
+                {% elif current_user.hardcore %}
+                {# Open-ended run started before run lengths existed #}
                 <div class="u-flex u-justify-between u-align-center">
                     <span>{{ icon('skull', 'icon-danger') }} Hardcore Mode</span>
                     <form action="{{ url_for('main.toggle_hardcore') }}" method="POST">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="enable" value="{{ '0' if current_user.hardcore else '1' }}">
-                        <button type="submit" class="btn-small hardcore-toggle{{ ' on' if current_user.hardcore }}">
-                            {{ 'ON · DISABLE' if current_user.hardcore else 'ENABLE' }}</button>
+                        <input type="hidden" name="enable" value="0">
+                        <button type="submit" class="btn-small hardcore-toggle on">ON · DISABLE</button>
                     </form>
                 </div>
-                <p class="hardcore-note">+10% XP and a {{ icon('skull') }} badge. A failed Penalty Quest costs one level instead of
-                    XP debt. Turning it off ends your Hardcore streak.</p>
+                <p class="hardcore-note">Open-ended run (+10% XP). Turn it off to start a timed run with bigger rewards.</p>
+                {% else %}
+                <div class="u-flex u-justify-between u-align-center">
+                    <span>{{ icon('skull', 'icon-danger') }} Hardcore Mode</span>
+                </div>
+                <form action="{{ url_for('main.toggle_hardcore') }}" method="POST" class="hardcore-start"
+                    onsubmit="return confirm('Lock into Hardcore for ' + this.days.value + ' days? You cannot leave until it ends.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="enable" value="1">
+                    <select name="days" aria-label="Hardcore run length">
+                        {% for d, run in hardcore_runs.items() %}
+                        <option value="{{ d }}" {{ 'selected' if d == 14 }}>{{ d }} days</option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="btn-small hardcore-toggle">ENGAGE</button>
+                </form>
+                <ul class="hardcore-runs">
+                    <li class="hardcore-runs-head"><span>Length</span><span>Bonus</span><span>Finish reward</span></li>
+                    {% for d, run in hardcore_runs.items() %}
+                    {% set r_xp, r_gold = hardcore_finish_reward(current_user, d) %}
+                    <li><span>{{ d }} days</span><span>+{{ (run[0] * 100)|int }}% XP</span>
+                        <span>+{{ '{:,}'.format(r_xp) }} XP · +{{ '{:,}'.format(r_gold) }} G</span></li>
+                    {% endfor %}
+                </ul>
+                <p class="hardcore-note">You can't leave until the run ends. While it lasts: the XP bonus and a {{ icon('skull') }} badge,
+                    but a failed Penalty Quest costs one level instead of XP debt, and no vacations. Finishing a 30-day run
+                    or longer also earns the <strong>Unbreakable</strong> title (+5% XP).</p>
+                {% endif %}
+                {% if current_user.hardcore_runs %}
+                <p class="hardcore-note">Runs completed: {{ current_user.hardcore_runs }} · longest {{ current_user.hardcore_best }} days.</p>
+                {% endif %}
             </div>
 
             <div class="u-mb-20 u-padding-10 settings-row">
@@ -314,8 +355,10 @@
                     <p>• <strong>{{ icon('tree-palm') }} Rest day:</strong> once a week, dailies are optional. Pick a weekly day in
                         Settings (e.g. Sunday) or tap REST TODAY on the dashboard to take it on another day. Finished
                         dailies still pay; missed ones cost nothing (no streak loss, debuff, penalty, freeze or reminder).</p>
-                    <p>• <strong>{{ icon('skull', 'icon-danger') }} Hardcore Mode</strong> (Settings, opt-in): +10% XP and a badge, but a failed
-                        Penalty Quest costs one level instead of XP debt.</p>
+                    <p>• <strong>{{ icon('skull', 'icon-danger') }} Hardcore Mode</strong> (Settings, opt-in): choose a run of 7 to 90 days
+                        and you're locked in until it ends. Longer runs give more XP (+10% to +30%) and a skull badge, but a
+                        failed Penalty Quest costs one level instead of XP debt, and no vacations. Finish the run for bonus XP
+                        and Gold; 30 days or more earns the Unbreakable title.</p>
                 </div>
 
                 <p class="guide-h-recovery">RECOVERY & SLEEP</p>

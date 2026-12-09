@@ -85,6 +85,9 @@ def dashboard():
         flash("DAILY RESET: Daily quests have been refreshed.", "system_popup")
         for msg in msgs:
             flash(msg, "system_popup")
+    from app.services import check_hardcore_end
+    for msg in check_hardcore_end(current_user):   # after the reset, so the run's last day is judged in Hardcore
+        flash(msg, "system_popup")
 
     player = current_user
     
@@ -1418,7 +1421,8 @@ def update_locale():
 @login_required
 def toggle_hardcore():
     from app.services import set_hardcore
-    ok, msg = set_hardcore(current_user, request.form.get('enable') == '1')
+    days = request.form.get('days', type=int)
+    ok, msg = set_hardcore(current_user, request.form.get('enable') == '1', days=days)
     flash(msg, "system_popup" if ok else "error")
     return redirect(request.referrer or url_for('main.dashboard'))
 

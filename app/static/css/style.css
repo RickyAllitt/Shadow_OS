@@ -1755,3 +1755,58 @@ body.glitch-theme b {
         font-size: max(16px, 1em) !important;
     }
 }
+
+/* Hardcore runs: pick a length, then locked in */
+.hardcore-start {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.hardcore-start select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.hardcore-start button {
+    flex: 0 0 auto;
+    width: auto;
+    padding-left: 16px;
+    padding-right: 16px;
+}
+
+.hardcore-runs {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    font-size: 0.75rem;
+    color: #aaa;
+}
+
+.hardcore-runs li {
+    display: grid;
+    grid-template-columns: 4.2em 5.5em 1fr;
+    gap: 6px;
+    padding: 3px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.hardcore-runs li span:last-child {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.hardcore-runs .hardcore-runs-head {
+    color: #666;
+    font-size: 0.65rem;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.hardcore-lock {
+    color: #ff4d6d;
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 1px;
+    white-space: nowrap;
+}

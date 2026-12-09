@@ -103,7 +103,7 @@
             <h1 class="player-name player-name-base">{{ player.name }}
             </h1>
             <span class="rank-chip">RANK&nbsp;{{ player.rank }}</span>
-            {% if player.hardcore %}<span class="hardcore-chip" title="Hardcore since {{ player.hardcore_since.strftime('%d/%m/%Y') if player.hardcore_since }}">{{ icon('skull') }} HARDCORE</span>{% endif %}
+            {% if player.hardcore %}{% set hc_left = hardcore_days_left(player) %}<span class="hardcore-chip" title="Hardcore since {{ player.hardcore_since.strftime('%d/%m/%Y') if player.hardcore_since }}">{{ icon('skull') }} HARDCORE{% if hc_left is not none %} · {{ hc_left }}D LEFT{% endif %}</span>{% endif %}
         </div>
         <div class="u-flex u-align-center u-gap-10 u-mt-5">
             <span class="u-color-purple u-font-small u-text-transform-uppercase">{{ player.job_class if player.job_class

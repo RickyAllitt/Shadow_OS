@@ -110,6 +110,10 @@ class Player(UserMixin, db.Model):
     streak_freezes = db.Column(db.Integer, default=0)       # earned every 7-day streak, max 2
     hardcore = db.Column(db.Boolean, default=False)         # opt-in: failed penalties cost a level
     hardcore_since = db.Column(db.DateTime, nullable=True)
+    hardcore_until = db.Column(db.DateTime, nullable=True)  # end of the chosen run (UTC); can't leave before it
+    hardcore_days = db.Column(db.Integer, nullable=True)    # chosen run length (7/14/30/60/90); sets the XP bonus
+    hardcore_runs = db.Column(db.Integer, default=0)        # runs completed
+    hardcore_best = db.Column(db.Integer, default=0)        # longest run completed, in days
 
     # --- CLASS SKILL (see app/progression.py) ---
     skill_ready_at = db.Column(db.DateTime, nullable=True)  # cooldown end (UTC); None = ready

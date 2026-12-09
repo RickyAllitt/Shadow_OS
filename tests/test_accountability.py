@@ -58,24 +58,84 @@ def test_debt_shown_on_dashboard(auth_client, app):
 
 # --- Hardcore ---
 
-def test_hardcore_toggle(auth_client, app, csrf_token):
-    page = auth_client.post('/settings/hardcore', data={'enable': '1', 'csrf_token': csrf_token}, follow_redirects=True).data
-    assert b'HARDCORE MODE ENGAGED' in page
+def test_hardcore_run_locks_you_in(auth_client, app, csrf_token):
+    page = auth_client.post('/settings/hardcore', data={'enable': '1', 'days': '14', 'csrf_token': csrf_token},
+                            follow_redirects=True).data
+    assert b'HARDCORE MODE ENGAGED FOR 14 DAYS' in page and b'+15% XP' in page
     p = me()
-    assert p.hardcore and p.hardcore_since is not None
-    assert b'#i-skull"></use></svg> HARDCORE' in auth_client.get('/').data
+    assert p.hardcore and p.hardcore_days == 14
+    assert timedelta(days=13, hours=23) < S._utc(p.hardcore_until) - S._utc(p.hardcore_since) <= timedelta(days=14)
+    dash = auth_client.get('/').data
+    assert b'HARDCORE \xc2\xb7 14D LEFT' in dash and b'</svg> 14D LEFT</span>' in dash
     assert b'aria-label="Hardcore"' in auth_client.get('/leaderboard').data
+    assert b'day 1 of 14' in auth_client.get(f'/profile/{p.id}').data
     assert b'Hardcore mode is already active' in auth_client.post(
-        '/settings/hardcore', data={'enable': '1', 'csrf_token': csrf_token}, follow_redirects=True).data
+        '/settings/hardcore', data={'enable': '1', 'days': '7', 'csrf_token': csrf_token}, follow_redirects=True).data
 
-    auth_client.post('/settings/hardcore', data={'enable': '0', 'csrf_token': csrf_token})
+    # No way out, not even through a vacation
+    page = auth_client.post('/settings/hardcore', data={'enable': '0', 'csrf_token': csrf_token},
+                            follow_redirects=True).data
+    assert b'You committed to 14 days. 14 days to go.' in page and me().hardcore
+    assert S.start_vacation(me(), 3) == (False, "HARDCORE: no vacations until your run ends.")
+
+
+def test_hardcore_needs_a_valid_length(app):
+    p = player()
+    for days in (None, 0, 3, 365):
+        ok, msg = S.set_hardcore(p, True, days=days)
+        assert not ok and 'how long' in msg and not p.hardcore
+
+
+def test_open_ended_legacy_run_can_still_be_turned_off(app):
+    from datetime import datetime, timezone
+    p = player(hardcore=True, hardcore_since=datetime.now(timezone.utc))
+    assert S.hardcore_xp_bonus(p) == 0.10 and S.hardcore_days_left(p) is None
+    assert S.check_hardcore_end(p) == []
+    assert S.set_hardcore(p, False)[0] and not p.hardcore
+
+
+def test_longer_runs_pay_more_xp(app):
+    bonuses = [S.HARDCORE_RUNS[d][0] for d in sorted(S.HARDCORE_RUNS)]
+    assert bonuses == sorted(bonuses) and bonuses[0] == 0.10 and bonuses[-1] == 0.30
+    p = player(xp_required=1000, hardcore=True, hardcore_days=30)
+    q = Quest(title='Hard', rank='C', player=p); db.session.add(q); db.session.commit()
+    xp, *_ = S.process_quest_completion(p, q)
+    assert xp == int(S.RANK_XP['C'] * 1.20)
+
+
+def test_finishing_a_run_pays_out_and_ends_it(auth_client, app):
+    from datetime import datetime, timezone
+    S.seed_titles(); db.session.commit()
+    now = datetime.now(timezone.utc)
     p = me()
-    assert not p.hardcore and p.hardcore_since is None
+    p.xp, p.xp_required, p.gold = 0, 4000, 0
+    p.hardcore, p.hardcore_days = True, 30
+    p.hardcore_since, p.hardcore_until = now - timedelta(days=30), now - timedelta(minutes=1)
+    db.session.commit()
+    page = auth_client.get('/', follow_redirects=True).data
+    assert b'HARDCORE RUN COMPLETE: 30 DAYS SURVIVED. +4,000 XP, +1,000 Gold.' in page
+    assert b'TITLE UNLOCKED: Unbreakable' in page
+    p = me()
+    assert not p.hardcore and p.hardcore_until is None and p.hardcore_days is None
+    assert (p.hardcore_runs, p.hardcore_best, p.gold) == (1, 30, 1000)
+    assert p.level == 2                                         # a full level of XP
+    assert S.check_hardcore_end(p) == []                        # paid once
+    assert b'1 HARDCORE RUN COMPLETED' in auth_client.get(f'/profile/{p.id}').data
+    # Free to start another
+    assert S.set_hardcore(p, True, days=7)[0]
+
+
+def test_run_still_running_is_not_finished_early(app):
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    p = player(hardcore=True, hardcore_days=7, hardcore_since=now, hardcore_until=now + timedelta(days=7))
+    assert S.check_hardcore_end(p, now + timedelta(days=6, hours=23)) == []
+    assert p.hardcore and S.hardcore_days_left(p, now + timedelta(days=6, hours=23)) == 1
 
 
 def test_cannot_enter_hardcore_during_penalty(app):
     p = player(in_penalty_zone=True)
-    ok, msg = S.set_hardcore(p, True)
+    ok, msg = S.set_hardcore(p, True, days=14)
     assert not ok and 'Penalty Zone' in msg and not p.hardcore
 
 
