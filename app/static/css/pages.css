@@ -1444,6 +1444,9 @@
 
 .verify-panel.verify-panel {
     max-width: 500px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     text-align: center;
     border-color: var(--color-primary);
 }
@@ -1467,7 +1470,9 @@
 }
 
 .verify-h1.verify-h1 {
-    font-size: 2em;
+    /* Long one-word titles (e.g. CREATINE/SUPPLEMENTS) shrink on phones and may break rather than overflow. */
+    font-size: clamp(1.25rem, 7vw, 2em);
+    overflow-wrap: anywhere;
     margin: 0;
     color: white;
 }

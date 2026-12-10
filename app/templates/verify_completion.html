@@ -10,7 +10,7 @@
 
         <div class="verify-div-2">
             <p class="verify-p-objective">OBJECTIVE</p>
-            <h1 class="verify-h1">{{ quest.title }}</h1>
+            <h1 class="verify-h1">{{ quest.title | e | replace('/', '/<wbr>' | safe) }}</h1>
         </div>
 
         <div class="verify-div-3">
