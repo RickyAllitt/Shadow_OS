@@ -52,7 +52,7 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{{ url_for('static', filename='vendor/chart-4.6.3.umd.min.js') }}"></script>
 <script>
     // Life Balance radar
     new Chart(document.getElementById('balanceChart'), {

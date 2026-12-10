@@ -215,8 +215,12 @@ def test_personal_reward_lifecycle(auth_client, app, csrf_token):
     log = PurchaseLog.query.one()
     assert not log.is_claimed and b'READY TO ENJOY' in auth_client.get('/shop').data
 
-    r = auth_client.post(f'/claim_purchase/{log.id}', data={'csrf_token': csrf_token}, headers={'Referer': '/shop'})
+    r = auth_client.post(f'/claim_purchase/{log.id}', data={'csrf_token': csrf_token},
+                         headers={'Referer': 'http://localhost/shop'})
     assert r.headers['Location'].endswith('/shop')
+    r = auth_client.post(f'/claim_purchase/{log.id}', data={'csrf_token': csrf_token},
+                         headers={'Referer': 'https://evil.example/shop'})
+    assert r.headers['Location'] == '/'   # never redirect off-site
     db.session.expire_all()
     assert PurchaseLog.query.one().is_claimed
 

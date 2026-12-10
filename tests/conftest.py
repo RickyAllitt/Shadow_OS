@@ -11,8 +11,9 @@ class TestConfig(Config):
 
 @pytest.fixture(autouse=True)
 def _no_external_services(monkeypatch):
-    """Tests never call Gemini or Web Push, even if the developer's shell has real keys set."""
-    for var in ('GEMINI_API_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_PUBLIC_KEY'):
+    """Tests never call Gemini or Web Push, even if the developer's shell has real keys set
+    (and registration stays open unless a test sets INVITE_CODE)."""
+    for var in ('GEMINI_API_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_PUBLIC_KEY', 'INVITE_CODE'):
         monkeypatch.delenv(var, raising=False)
 
 

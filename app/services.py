@@ -288,6 +288,19 @@ def vapid_public_key():
     return derived
 
 
+PUSH_TIMEOUT_SECONDS = 10      # a slow push service must not hang the request that triggered the push
+_push_http = None
+
+
+def _push_session():
+    """One shared HTTP session: pushes to the same service reuse the TLS connection."""
+    global _push_http
+    if _push_http is None:
+        import requests
+        _push_http = requests.Session()
+    return _push_http
+
+
 def trigger_push_notification(player_id, title, message, url="/", log_failures=True):
     """
     Sends a Web Push Notification to all devices registered by the player.
@@ -318,6 +331,8 @@ def trigger_push_notification(player_id, title, message, url="/", log_failures=T
                 vapid_private_key=vapid,
                 vapid_claims={"sub": subject},
                 ttl=86400,
+                timeout=PUSH_TIMEOUT_SECONDS,
+                requests_session=_push_session(),
             )
             result['sent'] += 1
         except WebPushException as ex:
@@ -353,6 +368,11 @@ XP_CURVE_EXPONENT = 1.4
 RANK_XP = {'E': 40, 'D': 80, 'C': 150, 'B': 300, 'A': 600, 'S': 1000}  # non-daily S = instant level up
 DAILY_BONUS_XP = 500          # all dailies done
 FOCUS_XP_PER_MINUTE = 10      # 600 XP per hour of deep work
+# The focus timer runs in the browser, so the server can't trust the minutes it reports: never credit
+# more than the real time since the previous focus reward, one round at most MAX_FOCUS_ROUND_MINUTES,
+# and one game day at most MAX_FOCUS_MINUTES_PER_DAY.
+MAX_FOCUS_ROUND_MINUTES = 240
+MAX_FOCUS_MINUTES_PER_DAY = 720
 RANK_GOLD_COINS = {'E': (0, 0), 'D': (0, 0), 'C': (0, 0), 'B': (50, 15), 'A': (100, 30), 'S': (250, 100)}
 # Big one-off quests stay meaningful at every level: non-daily B/A pay the higher of their fixed XP
 # or this share of the current level (A-ranks are also capped at 3/week). League points use the
@@ -386,6 +406,21 @@ def calculate_rewards(rank, player_level=None, is_daily=False):
     if player_level and not is_daily and rank in RANK_LEVEL_SHARE:
         xp = max(xp, int(round(RANK_LEVEL_SHARE[rank] * calculate_xp_required(player_level), -1)))
     return xp, gold, coins
+
+
+def creditable_focus_minutes(player, claimed, now=None):
+    """How many of the claimed focus minutes can be rewarded (0 = none)."""
+    from app.models import ActivityEvent
+    now = now or datetime.now(timezone.utc)
+    minutes = min(int(claimed), MAX_FOCUS_ROUND_MINUTES,
+                  MAX_FOCUS_MINUTES_PER_DAY - (player.daily_focus_duration or 0))
+    last = ActivityEvent.query.filter_by(player_id=player.id, kind='focus') \
+        .order_by(ActivityEvent.occurred_at.desc()).first()
+    if last and last.occurred_at:
+        at = last.occurred_at if last.occurred_at.tzinfo else last.occurred_at.replace(tzinfo=timezone.utc)
+        elapsed = int((now - at).total_seconds() // 60) + 1   # +1: the request lands a moment after the timer
+        minutes = min(minutes, elapsed)
+    return max(0, minutes)
 
 
 def add_xp(player, amount):
@@ -813,7 +848,10 @@ def check_daily_reset(player):
     latest_reset_utc = latest_reset_game.astimezone(timezone.utc)
     
     if player.last_daily_reset.tzinfo is None:
-         player.last_daily_reset = player.last_daily_reset.replace(tzinfo=timezone.utc)
+        # Stored naive (UTC). Attach the zone without marking the column changed: a plain assignment
+        # made every dashboard visit write this row back to the database.
+        from sqlalchemy.orm.attributes import set_committed_value
+        set_committed_value(player, 'last_daily_reset', player.last_daily_reset.replace(tzinfo=timezone.utc))
     
     # Catch-up Loop: Process EACH missed day
     messages = []
@@ -1068,7 +1106,14 @@ def check_title_unlocks(player):
     potential_titles = Title.query.filter(Title.id.notin_(unlocked_ids)).all()
     
     new_unlocks = []
-    
+    cleared = {}   # gate counts, queried once per kind however many gate titles there are
+
+    def gates_cleared(kinds):
+        if kinds not in cleared:
+            from app.gates import cleared_count
+            cleared[kinds] = cleared_count(player, kinds)
+        return cleared[kinds]
+
     for t in potential_titles:
         unlocked = False
         
@@ -1101,11 +1146,9 @@ def check_title_unlocks(player):
             if player.coins >= t.unlock_value:
                 unlocked = True
         elif t.unlock_condition == 'gates':
-            from app.gates import cleared_count
-            unlocked = cleared_count(player) >= t.unlock_value
+            unlocked = gates_cleared(('gate', 'red')) >= t.unlock_value
         elif t.unlock_condition == 'red_gates':
-            from app.gates import cleared_count
-            unlocked = cleared_count(player, ('red',)) >= t.unlock_value
+            unlocked = gates_cleared(('red',)) >= t.unlock_value
         elif t.unlock_condition == 'shadow_grade':
             from app.shadows import max_grade
             unlocked = max_grade(player) >= t.unlock_value

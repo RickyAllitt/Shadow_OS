@@ -93,6 +93,8 @@ The system is architected with security-first principles to ensure data integrit
 ### 2. Authentication & Session Management
 - **Library**: `Flask-Login` handles user session management.
 - **Password Security**: Passwords are **never** stored in plain text. They are hashed with `Werkzeug`'s `generate_password_hash` (salted scrypt). Accounts created before this change used salted SHA-256 and are transparently upgraded on their next successful login.
+- **Login Throttling**: 10 wrong passwords per hunter name per 15 minutes locks that name until the window ends. Unknown names cost a hash check too, so timing doesn't reveal which names exist. Logout is a CSRF-protected POST.
+- **Invite-only Registration**: set `INVITE_CODE` and new accounts need it (wrong codes are throttled the same way). Without it, anyone can register.
 - **Secret Key**: `SECRET_KEY` must be set in production. If it is missing, a random per-process key is generated (sessions won't survive restarts or be shared between workers).
 - **Route Protection**: The `@login_required` decorator secures all sensitive endpoints, redirecting unauthenticated traffic to the login gate.
 
@@ -146,6 +148,7 @@ The system is architected with security-first principles to ensure data integrit
     VAPID_PUBLIC_KEY=...               # Web Push
     VAPID_PRIVATE_KEY=...
     CRON_SECRET=long-random-string     # enables the /tasks/run wake-up hook (see Background Jobs)
+    INVITE_CODE=some-shared-phrase     # registration needs this code (unset: anyone can sign up)
     SCHEDULER_ENABLED=1                # set 0 to turn off the in-process scheduler
     ```
 

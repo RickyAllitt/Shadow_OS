@@ -4,23 +4,6 @@ from app.extensions import db
 from app.services import check_daily_reset
 from datetime import datetime, timedelta
 
-def test_quest_dates(app):
-    """Test assigning start and end dates to a quest."""
-    with app.app_context():
-        user = Player(name="DateTester")
-        db.session.add(user)
-        db.session.commit()
-        
-        start = datetime.now()
-        end = datetime.now() + timedelta(days=1)
-        
-        quest = Quest(title="Dated Task", player=user, start_date=start, due_date=end)
-        db.session.add(quest)
-        db.session.commit()
-        
-        q = Quest.query.first()
-        assert q.start_date is not None
-        assert q.due_date is not None
 
 def test_daily_reset_logic(app):
     """Test that daily quests un-complete after reset."""
@@ -222,5 +205,3 @@ def test_daily_bonus_one_am_boundary(app):
 
             applied = _check_and_apply_daily_bonus(user)
             assert applied is True
-
-

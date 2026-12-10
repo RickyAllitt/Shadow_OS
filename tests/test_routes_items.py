@@ -53,6 +53,8 @@ def test_buy_json_insufficient_funds(auth_client, app, csrf_token):
     gold_item = item(name='Gold Item', cost=1000, currency='gold')
     assert auth_client.post(f'/buy/{coin_item}?json=1', headers={'X-CSRFToken': csrf_token}).get_json()['message'] == 'Not enough coins.'
     assert auth_client.post(f'/buy/{gold_item}?json=1', headers={'X-CSRFToken': csrf_token}).get_json()['message'] == 'Insufficient Funds.'
+    page = auth_client.post(f'/buy/{gold_item}', data={'csrf_token': csrf_token}, follow_redirects=True).data
+    assert b'Insufficient Funds.' in page
     assert Inventory.query.count() == 0
 
 

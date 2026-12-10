@@ -330,3 +330,24 @@ def test_weekly_results_messages(app, mine, expected):
 
 def test_weekly_results_silent_when_nobody_scored(app):
     assert league.weekly_results_message(player()) is None
+
+
+def test_duel_summary_query_count_does_not_grow_with_rivalry_age(app):
+    """The record used to cost 2 queries per week since the rivalry began, on every dashboard load."""
+    from sqlalchemy import event
+    p, bro = player('Me'), player('Bro')
+    db.session.add(Rivalry(player_id=p.id, rival_id=bro.id,
+                           created_at=datetime.now(timezone.utc) - timedelta(days=730)))
+    db.session.commit()
+    add_points(p, 10, league.week_start_for() - timedelta(days=7 * 60))
+    db.session.expire_all()
+    p = db.session.get(Player, p.id)
+    statements = []
+    listener = lambda *a: statements.append(a[2])
+    event.listen(db.engine, 'before_cursor_execute', listener)
+    try:
+        duel = league.rival_summary(p)
+    finally:
+        event.remove(db.engine, 'before_cursor_execute', listener)
+    assert duel['record'] == {'wins': 1, 'losses': 0, 'draws': 0}
+    assert len(statements) <= 10

@@ -23,7 +23,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
 
     <!-- VFX & Audio -->
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <script src="{{ url_for('static', filename='vendor/canvas-confetti-1.6.0.js') }}"></script>
     <script src="{{ url_for('static', filename='js/audio_manager.js') }}"></script>
     <script src="{{ url_for('static', filename='js/system_ui.js') }}"></script>
 </head>
@@ -68,7 +68,10 @@
                     aria-label="Guide"><span class="app-nav-icon">?</span><span class="app-nav-label">GUIDE</span></button>
                 <button type="button" class="app-nav-btn" onclick="SystemUI.openModal('settingsModal')"
                     aria-label="Settings">{{ icon('settings') }}<span class="app-nav-label"> SETTINGS</span></button>
-                <a class="app-nav-btn app-nav-logout" href="{{ url_for('auth.logout') }}" aria-label="Log out"><span class="app-nav-icon">{{ icon('power') }}</span><span class="app-nav-label">LOGOUT</span></a>
+                <form class="app-nav-logout-form" action="{{ url_for('auth.logout') }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="app-nav-btn app-nav-logout" aria-label="Log out"><span class="app-nav-icon">{{ icon('power') }}</span><span class="app-nav-label">LOGOUT</span></button>
+                </form>
             </div>
         </div>
         <nav class="app-nav-links" aria-label="Main">
@@ -251,12 +254,15 @@
                 <strong>This action is irreversible.</strong><br>
                 All progress, stats, and items will be lost forever.
             </p>
+            <input type="password" name="password" form="deleteAccountForm" class="delete-account-password"
+                   placeholder="Enter your password to confirm" autocomplete="current-password" required
+                   aria-label="Password">
 
             <div class="modal-actions">
                 <button onclick="document.getElementById('deleteAccountModal').style.display='none'"
                     class="btn-complete">CANCEL</button>
 
-                <form action="{{ url_for('auth.delete_account') }}" method="POST">
+                <form id="deleteAccountForm" action="{{ url_for('auth.delete_account') }}" method="POST">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn-danger u-width-100 btn-danger-solid">
                         CONFIRM DELETE

@@ -72,7 +72,9 @@ def test_login_flow(client, app, csrf_token):
     assert b"INITIALIZE SYSTEM" in response.data
     
     # Logout
-    response = client.get('/logout', follow_redirects=True)
+    assert client.get('/logout').status_code == 405              # a link or <img> can't log you out
+    assert client.get('/', follow_redirects=True).status_code == 200
+    response = client.post('/logout', data={'csrf_token': csrf_token}, follow_redirects=True)
     assert response.status_code == 200
     assert b"System Access Terminated" in response.data
 
@@ -101,15 +103,53 @@ def test_login_survives_closing_the_app(client, app):
     exp = client.get_cookie('remember_token').expires
     assert exp - datetime.now(timezone.utc) > timedelta(days=80)
 
-    # Losing the session cookie (app evicted) still leaves you logged in through the remember cookie
+    # Losing the session cookie (app evicted) still leaves you logged in through the remember cookie.
+    # (The fixture keeps one app context for the whole test, so drop the per-context caches of the user and
+    # the CSRF token: in production every request starts without them and must use the cookies.)
+    from flask import g
     client.delete_cookie('session')
+    g.pop('_login_user', None); g.pop('csrf_token', None)
     assert client.get('/').status_code == 200
+    assert client.get_cookie('session') is not None   # a new session (and CSRF token) is issued
 
     # Logout clears both
-    client.get('/logout')
+    r = client.post('/logout', data={'csrf_token': get_csrf_from_response(client.get('/'))})  # token of the page shown
+    assert r.status_code == 302
     assert client.get_cookie('remember_token') is None
     assert client.get('/').status_code == 302
 
 
 def test_form_tokens_do_not_expire_after_an_hour(app):
     assert app.config['WTF_CSRF_TIME_LIMIT'] is None
+
+
+def _register(client, token, name, invite=None):
+    data = {'username': name, 'password': 'password1', 'confirm': 'password1', 'csrf_token': token}
+    if invite is not None:
+        data['invite_code'] = invite
+    return client.post('/register', data=data, follow_redirects=True)
+
+
+def test_registration_is_open_without_invite_code(client, app, csrf_token, monkeypatch):
+    monkeypatch.delenv('INVITE_CODE', raising=False)
+    assert b'name="invite_code"' not in client.get('/register').data
+    assert b'Registration Complete' in _register(client, csrf_token, 'Open').data
+
+
+def test_invite_code_required_when_set(client, app, csrf_token, monkeypatch):
+    monkeypatch.setenv('INVITE_CODE', 'shadow-monarch')
+    assert b'name="invite_code"' in client.get('/register').data
+    for wrong in (None, '', 'guess'):
+        assert b'Wrong invite code' in _register(client, csrf_token, 'Stranger', wrong).data
+    assert Player.query.filter_by(name='Stranger').count() == 0
+    assert b'Registration Complete' in _register(client, csrf_token, 'Friend', ' shadow-monarch ').data
+
+
+def test_invite_code_guessing_is_throttled(client, app, csrf_token, monkeypatch):
+    from app import login_guard
+    monkeypatch.setenv('INVITE_CODE', 'shadow-monarch')
+    for i in range(login_guard.MAX_FAILURES):
+        _register(client, csrf_token, f'Guess{i}', f'guess{i}')
+    r = _register(client, csrf_token, 'Lucky', 'shadow-monarch')
+    assert r.status_code == 429 and b'Too many wrong invite codes' in r.data
+    assert Player.query.filter_by(name='Lucky').count() == 0

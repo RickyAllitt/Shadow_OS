@@ -6,18 +6,48 @@ from app.services import calculate_xp_required
 
 bp = Blueprint('auth', __name__)
 
+MIN_PASSWORD_LENGTH = 8
+INVITE_GUARD_NAME = '#invite-code'   # wrong invite codes share one login_guard counter
+
+
+def invite_code():
+    """Registration needs this code when INVITE_CODE is set; without it anyone can sign up."""
+    import os
+    return (os.environ.get('INVITE_CODE') or '').strip()
+_dummy_hash = {}
+
+
+def _burn_hash_time(password):
+    """Check the password against a throwaway hash, so an unknown name takes as long as a wrong password
+    (otherwise the response time tells an attacker which hunter names exist)."""
+    from flask import current_app
+    from werkzeug.security import check_password_hash, generate_password_hash
+    method = current_app.config.get('PASSWORD_HASH_METHOD') or 'scrypt'
+    if method not in _dummy_hash:
+        _dummy_hash[method] = generate_password_hash('not-a-real-password', method=method)
+    check_password_hash(_dummy_hash[method], password or '')
+
+
 @bp.route('/login', methods=['GET', 'POST'])
 def login():
     if current_user.is_authenticated:
         return redirect(url_for('main.dashboard'))
         
     if request.method == 'POST':
-        username = request.form.get('username')
+        from app import login_guard
+        username = (request.form.get('username') or '').strip()
         password = request.form.get('password')
-        
-        user = Player.query.filter_by(name=username).first()
-        
+
+        if login_guard.is_blocked(username):
+            flash(f'Too many failed attempts. Try again in {login_guard.WINDOW_MINUTES} minutes.', 'error')
+            return render_template('login.html'), 429
+
+        user = Player.query.filter_by(name=username).first() if username else None
+        if user is None:
+            _burn_hash_time(password)
+
         if user and user.check_password(password):
+            login_guard.clear(username)
             if user.needs_rehash():
                 user.set_password(password)  # Upgrade legacy SHA-256 hash
                 db.session.commit()
@@ -26,6 +56,7 @@ def login():
             flash('System Access Granted.', 'success')
             return redirect(url_for('main.dashboard'))
         else:
+            login_guard.record_failure(username)
             flash('Access Denied: Invalid Credentials.', 'error')
             
     return render_template('login.html')
@@ -40,12 +71,25 @@ def register():
         password = request.form.get('password') or ''
         confirm = request.form.get('confirm') or ''
 
+        required = invite_code()
+        if required:
+            import hmac
+            from app import login_guard
+            if login_guard.is_blocked(INVITE_GUARD_NAME):
+                flash(f'Too many wrong invite codes. Try again in {login_guard.WINDOW_MINUTES} minutes.', 'error')
+                return render_template('register.html', invite_required=True), 429
+            given = (request.form.get('invite_code') or '').strip()
+            if not hmac.compare_digest(given.encode(), required.encode()):
+                login_guard.record_failure(INVITE_GUARD_NAME)
+                flash('Error: Wrong invite code. Ask the admin for one.', 'error')
+                return redirect(url_for('auth.register'))
+
         if not username or len(username) > 50:
             flash('Error: Hunter name must be 1-50 characters.', 'error')
             return redirect(url_for('auth.register'))
 
-        if not password:
-            flash('Error: Password required.', 'error')
+        if len(password) < MIN_PASSWORD_LENGTH:
+            flash(f'Error: Password must be at least {MIN_PASSWORD_LENGTH} characters.', 'error')
             return redirect(url_for('auth.register'))
 
         if password != confirm:
@@ -75,9 +119,9 @@ def register():
         flash('Registration Complete. Welcome, Hunter.', 'success')
         return redirect(url_for('auth.login'))
         
-    return render_template('register.html')
+    return render_template('register.html', invite_required=bool(invite_code()))
 
-@bp.route('/logout')
+@bp.route('/logout', methods=['POST'])   # POST + CSRF token: another site can't log you out with a link
 @login_required
 def logout():
     logout_user()
@@ -88,6 +132,9 @@ def logout():
 @login_required
 def delete_account():
     user = current_user
+    if not user.check_password(request.form.get('password')):
+        flash('Account NOT deleted: wrong password.', 'error')
+        return redirect(url_for('main.dashboard'))
     db.session.delete(user)
     db.session.commit()
     logout_user() # Ensure session is cleared

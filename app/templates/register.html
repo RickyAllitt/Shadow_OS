@@ -13,12 +13,18 @@
             </div>
 
             <div class="reg-div-2">
-                <input class="reg-input" type="password" name="password" placeholder="Password" required>
+                <input class="reg-input" type="password" name="password" placeholder="Password (8+ characters)" minlength="8" autocomplete="new-password" required>
             </div>
 
             <div class="reg-h2-hunter-registration">
                 <input class="reg-input" type="password" name="confirm" placeholder="Confirm Password" required>
             </div>
+
+            {% if invite_required %}
+            <div class="reg-h2-hunter-registration">
+                <input class="reg-input" type="text" name="invite_code" placeholder="Invite Code" autocomplete="off" required>
+            </div>
+            {% endif %}
 
             <button type="submit" class="btn-complete reg-button-initiate">INITIATE</button>
         </form>

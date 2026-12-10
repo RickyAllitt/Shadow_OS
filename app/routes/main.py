@@ -90,18 +90,11 @@ def dashboard():
         flash(msg, "system_popup")
 
     player = current_user
-    
 
-    
-    # Get Items
-    dailies, scheduled, backlog = get_categorized_quests(player.id)
-    
     # Onboarding Check
     if not player.setup_complete:
         return redirect(url_for('main.setup_page'))
-    
 
-    
     # Catch up on titles earned outside a level-up (streaks, stats, coins)
     for name in check_title_unlocks(player):
         flash(f"TITLE UNLOCKED: {name}", "system_popup")
@@ -117,6 +110,10 @@ def dashboard():
     results = league.weekly_results_message(player)
     if results:
         flash(results, "system_popup")
+
+    # Loaded after every step above that commits: a commit expires loaded objects, and each expired
+    # quest would then be re-fetched with its own query while the page renders.
+    dailies, scheduled, backlog = get_categorized_quests(player.id)
 
     # Calculate Total Stats (Base + Equipment + Debuffs)
     total_stats = calculate_total_stats(player)
@@ -511,7 +508,7 @@ def raids():
     past = Raid.query.filter(Raid.status != 'active').order_by(Raid.created_at.desc()).limit(20).all()
     return render_template('raids.html', active=active, past=past, max_active=social.MAX_ACTIVE_RAIDS,
                            max_days=social.MAX_RAID_DAYS, reward_xp=social.RAID_REWARD_XP,
-                           reward_coins=social.RAID_REWARD_COINS)
+                           reward_coins=social.RAID_REWARD_COINS, rewards_per_week=social.RAID_REWARDS_PER_WEEK)
 
 
 @bp.route('/raids/new', methods=['POST'])
@@ -594,7 +591,7 @@ def set_rival_route(player_id):
     from app.league import set_rival
     ok, msg = set_rival(current_user, db.session.get(Player, player_id))
     flash(msg, "system_popup" if ok else "error")
-    return redirect(request.referrer or url_for('main.leaderboard'))
+    return _back('main.leaderboard')
 
 
 @bp.route('/rival/clear', methods=['POST'])
@@ -603,7 +600,7 @@ def clear_rival_route():
     from app.league import clear_rival
     _, msg = clear_rival(current_user)
     flash(msg, "info")
-    return redirect(request.referrer or url_for('main.leaderboard'))
+    return _back('main.leaderboard')
 
 @bp.route('/profile/<int:player_id>')
 @login_required
@@ -727,6 +724,8 @@ def edit_quest(id):
         
     if request.method == 'POST':
         new_title = request.form.get('title')
+        if new_title is not None:
+            new_title = new_title.strip()[:100] or None   # blank keeps the current title
         new_description = request.form.get('description')
         new_rank = request.form.get('rank')
         new_stat = request.form.get('stat')
@@ -908,7 +907,7 @@ def claim_purchase(log_id):
         db.session.commit()
         flash(f"Consumed: {buy_log.item_name}", "success")
 
-    return redirect(request.referrer or url_for('main.dashboard'))
+    return _back()
 
 from app.services import equip_title_service
 
@@ -928,8 +927,7 @@ def use_class_skill():
     from app.progression import use_skill
     ok, msg = use_skill(current_user)
     flash(msg, "system_popup" if ok else "error")
-    return redirect(request.referrer if request.referrer and request.referrer.startswith(request.host_url)
-                    else url_for('main.dashboard'))
+    return _back()
 
 
 def shadow_info(player):
@@ -941,16 +939,22 @@ def shadow_info(player):
         nxt = shadows.next_grade(sh)
         rows.append({'shadow': sh, 'grade': shadows.grade_name(sh), 'kills': sh.kills or 0,
                      'next': nxt, 'weight': shadows.buff_weight(sh)})
-    quests = Quest.query.filter_by(player_id=player.id, is_penalty=False, is_completed=False).order_by(
-        Quest.is_daily.desc(), Quest.title).all() + Quest.query.filter_by(
-        player_id=player.id, is_daily=True, is_completed=True).all()
+    # Open non-penalty quests (dailies first), plus completed dailies (they reopen tomorrow)
+    quests = Quest.query.filter(Quest.player_id == player.id, or_(
+        db.and_(Quest.is_penalty.is_(False), Quest.is_completed.is_(False)),
+        db.and_(Quest.is_daily.is_(True), Quest.is_completed.is_(True)))).order_by(
+        Quest.is_completed, Quest.is_daily.desc(), Quest.title).all()
     return {'rows': rows, 'can_command': effective_level(player) >= shadows.SHADOW_LEVEL,
             'level': shadows.SHADOW_LEVEL, 'quests': {q.id: q for q in quests}}
 
 
 def _back(default='main.dashboard'):
+    """Back to the page the form was on, but only if that page is on this site (never an open redirect)."""
+    from urllib.parse import urlsplit
     ref = request.referrer
-    return redirect(ref if ref and ref.startswith(request.host_url) else url_for(default))
+    # Compare the host only: behind Render's proxy the app sees http:// while the browser's Referer is https://
+    same_site = ref and urlsplit(ref).netloc == request.host and urlsplit(ref).scheme in ('http', 'https')
+    return redirect(ref if same_site else url_for(default))
 
 
 @bp.route('/gates/<int:gate_id>/enter', methods=['POST'])
@@ -1196,7 +1200,7 @@ def update_penalty():
         
     # Process Transaction
     current_user.coins -= 250
-    current_user.penalty_description = new_desc.strip()
+    current_user.penalty_description = new_desc.strip()[:255]
     db.session.commit()
     
     flash(f"PENALTY PROTOCOL REWRITTEN. -250 COINS.", "system_popup")
@@ -1337,8 +1341,10 @@ def analytics():
     
     from app import kpi
     now_utc = datetime.now(timezone.utc)
-    balance_now = kpi.area_scores(current_user, now_utc)
-    balance_month_ago = kpi.area_scores(current_user, now_utc - timedelta(days=30))
+    month_ago = now_utc - timedelta(days=30)
+    effort = kpi._effort_rows(current_user, month_ago - timedelta(days=kpi.WINDOW_DAYS), now_utc)  # both windows
+    balance_now = kpi.area_scores(current_user, now_utc, effort)
+    balance_month_ago = kpi.area_scores(current_user, month_ago, effort)
     measures = []
     for q in Quest.query.filter(Quest.player_id == current_user.id, Quest.metric_target.isnot(None)).order_by(Quest.id):
         if q.is_measured:
@@ -1395,13 +1401,13 @@ def update_locale():
     reminder = (request.form.get('reminder_time') or '').strip()
     if tz_name and not is_valid_timezone(tz_name):
         flash(f"Unknown timezone: {tz_name}", "error")
-        return redirect(request.referrer or url_for('main.dashboard'))
+        return _back()
     if reminder:
         try:
             datetime.strptime(reminder, '%H:%M')
         except ValueError:
             flash("Reminder time must look like 21:00.", "error")
-            return redirect(request.referrer or url_for('main.dashboard'))
+            return _back()
     if tz_name:
         current_user.timezone = tz_name
     current_user.reminder_time = reminder or None
@@ -1415,7 +1421,7 @@ def update_locale():
     db.session.commit()
     flash(f"Saved: timezone {current_user.timezone}, "
           + (f"daily reminder at {reminder}." if reminder else "daily reminder off.") + rest_note, "success")
-    return redirect(request.referrer or url_for('main.dashboard'))
+    return _back()
 
 
 @bp.route('/settings/hardcore', methods=['POST'])
@@ -1425,7 +1431,7 @@ def toggle_hardcore():
     days = request.form.get('days', type=int)
     ok, msg = set_hardcore(current_user, request.form.get('enable') == '1', days=days)
     flash(msg, "system_popup" if ok else "error")
-    return redirect(request.referrer or url_for('main.dashboard'))
+    return _back()
 
 
 # --- Personal real-life rewards (priced in Gold by the player) ---
@@ -1482,20 +1488,20 @@ def buy_personal_reward(reward_id):
 @bp.route('/update_settings', methods=['POST'])
 @login_required
 def update_settings():
-    audio = json_body().get('audio')
-    music = json_body().get('music')
-    volume = json_body().get('volume')
-    popups = json_body().get('popups')
-    
-    if audio is not None:
-        current_user.settings_audio = audio
-    if music is not None:
-        current_user.settings_music = music
-    if volume is not None:
-        current_user.settings_volume = float(volume)
-    if popups is not None:
-        current_user.settings_popups = bool(popups)
-        
+    import math
+    data = json_body()
+    for key, column in (('audio', 'settings_audio'), ('music', 'settings_music'), ('popups', 'settings_popups')):
+        if data.get(key) is not None:
+            setattr(current_user, column, bool(data[key]))
+    if data.get('volume') is not None:
+        try:
+            volume = float(data['volume'])
+        except (TypeError, ValueError):
+            return jsonify({'success': False, 'msg': "Invalid volume."}), 400
+        if not math.isfinite(volume):
+            return jsonify({'success': False, 'msg': "Invalid volume."}), 400
+        current_user.settings_volume = min(1.0, max(0.0, volume))
+
     db.session.commit()
     return jsonify({'success': True})
 
@@ -1509,7 +1515,15 @@ def focus_complete():
         
     if minutes < 1:
         return jsonify({'success': False, 'msg': "Too short."})
-        
+
+    from app.services import creditable_focus_minutes, MAX_FOCUS_MINUTES_PER_DAY
+    claimed, minutes = minutes, creditable_focus_minutes(current_user, minutes)
+    if minutes < 1:
+        limit = MAX_FOCUS_MINUTES_PER_DAY // 60
+        return jsonify({'success': False, 'msg': f"Focus limit reached ({limit}h today)."
+                        if (current_user.daily_focus_duration or 0) >= MAX_FOCUS_MINUTES_PER_DAY
+                        else "No focus time to credit yet."})
+
     # Rewards: 10 Coins/hour, 600 XP/hour (before bonuses).
     coins = int(minutes / 6.0 * coin_multiplier(current_user))
     
@@ -1602,7 +1616,7 @@ def setup_page():
             db.session.add(quest)
             
         # Update Player
-        current_user.penalty_description = penalty
+        current_user.penalty_description = penalty.strip()[:255]
         current_user.penalty_detail = request.form.get('penalty_detail')
         current_user.setup_complete = True
         
@@ -1767,6 +1781,26 @@ def test_push():
     return jsonify(result), (200 if result['sent'] else 502 if result['devices'] else 404)
 
 
+# The server POSTs every push to the subscription's endpoint URL, so only accept the browsers' real push
+# services: an arbitrary URL would let a player make the server send requests into private networks (SSRF).
+PUSH_SERVICE_HOSTS = ('fcm.googleapis.com', 'android.googleapis.com',        # Chrome, Android, Brave, Opera
+                      'push.services.mozilla.com',                          # Firefox
+                      'push.apple.com',                                     # Safari / iPhone
+                      'notify.windows.com')                                 # Edge on Windows
+
+
+def is_push_service_url(url):
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or '').lower()
+        port = parts.port
+    except ValueError:
+        return False
+    return (parts.scheme == 'https' and port in (None, 443) and len(url) <= 1000
+            and any(host == h or host.endswith('.' + h) for h in PUSH_SERVICE_HOSTS))
+
+
 @bp.route('/api/notifications/subscribe', methods=['POST'])
 @login_required
 def subscribe_push():
@@ -1774,8 +1808,11 @@ def subscribe_push():
     keys = sub_data.get('keys')
     endpoint = sub_data.get('endpoint')
     if not isinstance(endpoint, str) or not endpoint or not isinstance(keys, dict) \
-            or not isinstance(keys.get('p256dh'), str) or not isinstance(keys.get('auth'), str):
+            or not isinstance(keys.get('p256dh'), str) or not isinstance(keys.get('auth'), str) \
+            or len(keys['p256dh']) > 255 or len(keys['auth']) > 255:
         return jsonify({'error': 'Invalid subscription data'}), 400
+    if not is_push_service_url(endpoint):
+        return jsonify({'error': 'Unknown push service'}), 400
 
     p256dh = keys['p256dh']
     auth = keys['auth']

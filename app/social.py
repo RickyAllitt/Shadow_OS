@@ -14,6 +14,10 @@ RAID_REWARD_XP = 500
 RAID_REWARD_COINS = 100
 MAX_ACTIVE_RAIDS = 5
 MAX_RAID_DAYS = 90
+# Anyone can set a raid's target, so a tiny solo raid would be free XP: each hunter can start a few raids
+# a day (each one notifies everybody) and collect raid rewards a few times a week.
+MAX_RAIDS_STARTED_PER_DAY = 2
+RAID_REWARDS_PER_WEEK = 2
 RAID_EFFORT_UNITS = 1          # Life Balance units per contribution
 KUDOS_EMOJI = ('🔥', '👏', '💪', '👑')
 FEAT_WINDOW_DAYS = 30
@@ -55,6 +59,9 @@ def create_raid(player, title, unit, target, days, stat='STR'):
     if not (1 <= days <= MAX_RAID_DAYS):
         return None, f"Duration must be 1-{MAX_RAID_DAYS} days."
     finalize_expired_raids()
+    day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).replace(tzinfo=None)
+    if Raid.query.filter(Raid.created_by == player.id, Raid.created_at >= day_ago).count() >= MAX_RAIDS_STARTED_PER_DAY:
+        return None, f"You can start {MAX_RAIDS_STARTED_PER_DAY} raids a day. Try again tomorrow."
     if Raid.query.filter_by(status='active').count() >= MAX_ACTIVE_RAIDS:
         return None, f"There are already {MAX_ACTIVE_RAIDS} active raids. Finish one first."
     raid = Raid(title=title, unit=unit, target=target, stat=normalize_stat(stat, default='STR'),
@@ -83,17 +90,22 @@ def contribute(player, raid, amount):
     if raid.total >= raid.target:
         _complete_raid(raid)
         db.session.commit()
-        return True, f"RAID CLEARED: {raid.title}! Every contributor earns +{RAID_REWARD_XP} XP and +{RAID_REWARD_COINS} Coins."
+        return True, f"RAID CLEARED: {raid.title}! Contributors earn +{RAID_REWARD_XP} XP and +{RAID_REWARD_COINS} Coins."
     db.session.commit()
     return True, f"LOGGED: +{amount:g} {raid.unit} · {raid.total:g}/{raid.target:g} ({raid.percent}%)"
 
 
 def _complete_raid(raid):
-    from app.league import record_points
+    from app.league import record_points, week_start_for
     from app.services import add_xp, process_level_up
     raid.status, raid.completed_at = 'completed', datetime.now(timezone.utc)
+    week = week_start_for()
     for pid in {c.player_id for c in raid.contributions}:
         p = db.session.get(Player, pid)
+        if ActivityEvent.query.filter_by(player_id=pid, kind='raid', week_start=week).count() >= RAID_REWARDS_PER_WEEK:
+            _notify(pid, f"RAID CLEARED: {raid.title}. You already collected {RAID_REWARDS_PER_WEEK} raid rewards "
+                         f"this week, so this one is for glory only.", category='success')
+            continue
         add_xp(p, RAID_REWARD_XP)
         p.coins += RAID_REWARD_COINS
         process_level_up(p)

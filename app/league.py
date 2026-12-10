@@ -76,12 +76,9 @@ def weekly_points(player_id, week):
     return round(float(total), 1)
 
 
-def _daily_rate(player, week, now):
-    """Share of days this week with every daily done (closed days + today if already complete)."""
-    results = ActivityEvent.query.filter_by(player_id=player.id, week_start=week, kind='daily_result').all()
-    done, days = sum(1 for e in results if e.success), len(results)
+def _rate(player, week, now, done, days, dailies):
+    """Daily-completion % from the week's closed days, plus today if it already counts."""
     if week == week_start_for(now):
-        dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all()
         all_done = bool(dailies) and all(q.is_completed for q in dailies)
         from app.rest_day import game_today, is_rest_day
         if all_done or not is_rest_day(player, game_today(player, now)):  # unfinished rest day: not counted
@@ -90,18 +87,43 @@ def _daily_rate(player, week, now):
     return round(100.0 * done / days) if days else 0
 
 
+def _daily_rate(player, week, now):
+    """Share of days this week with every daily done (closed days + today if already complete)."""
+    results = ActivityEvent.query.filter_by(player_id=player.id, week_start=week, kind='daily_result').all()
+    dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all() if week == week_start_for(now) else []
+    return _rate(player, week, now, sum(1 for e in results if e.success), len(results), dailies)
+
+
 def standings(week=None, now=None):
     """League table for a week: [{'player', 'points', 'daily_rate', 'focus_hours', 'position'}], best first."""
     now = now or datetime.now(timezone.utc)
     week = week or week_start_for(now)
+    players = Player.query.filter_by(setup_complete=True).all()
+    ids = [p.id for p in players]
+    # Three queries for the whole table (it was four per hunter)
+    tally = {pid: {'points': 0.0, 'focus': 0, 'done': 0, 'days': 0} for pid in ids}
+    for pid, kind, points, minutes, success in db.session.query(
+            ActivityEvent.player_id, ActivityEvent.kind, ActivityEvent.points, ActivityEvent.minutes,
+            ActivityEvent.success).filter(ActivityEvent.player_id.in_(ids), ActivityEvent.week_start == week):
+        t = tally[pid]
+        t['points'] += points or 0
+        if kind == 'focus':
+            t['focus'] += minutes or 0
+        elif kind == 'daily_result':
+            t['days'] += 1
+            t['done'] += 1 if success else 0
+    dailies = {pid: [] for pid in ids}
+    if ids and week == week_start_for(now):
+        for q in Quest.query.filter(Quest.player_id.in_(ids), Quest.is_daily.is_(True)):
+            dailies[q.player_id].append(q)
     rows = []
-    for p in Player.query.filter_by(setup_complete=True).all():
-        events = ActivityEvent.query.filter_by(player_id=p.id, week_start=week)
+    for p in players:
+        t = tally[p.id]
         rows.append({
             'player': p,
-            'points': weekly_points(p.id, week),
-            'daily_rate': _daily_rate(p, week, now),
-            'focus_hours': round(sum(e.minutes or 0 for e in events.filter_by(kind='focus')) / 60, 1),
+            'points': round(float(t['points']), 1),
+            'daily_rate': _rate(p, week, now, t['done'], t['days'], dailies[p.id]),
+            'focus_hours': round(t['focus'] / 60, 1),
         })
     rows.sort(key=lambda r: (-r['points'], -r['daily_rate'], -r['focus_hours'], r['player'].name.lower()))
     for i, r in enumerate(rows, 1):
@@ -273,12 +295,19 @@ def rival_summary(player, now=None):
     week = week_start_for(now)
     rival = rivalry.rival
     record_ = {'wins': 0, 'losses': 0, 'draws': 0}
-    w = week_start_for(rivalry.created_at)
-    while w < week:  # only completed weeks count toward the record
-        mine, theirs = weekly_points(player.id, w), weekly_points(rival.id, w)
+    # Every completed week since the rivalry began, both hunters, in ONE query (a query per week per
+    # hunter grew by two every week the rivalry lasted, on every dashboard load)
+    totals = {}
+    for pid, w, pts in db.session.query(ActivityEvent.player_id, ActivityEvent.week_start,
+                                        db.func.sum(ActivityEvent.points)).filter(
+            ActivityEvent.player_id.in_((player.id, rival.id)),
+            ActivityEvent.week_start >= week_start_for(rivalry.created_at), ActivityEvent.week_start < week
+    ).group_by(ActivityEvent.player_id, ActivityEvent.week_start):
+        totals[(pid, w)] = round(float(pts or 0), 1)
+    for w in sorted({w for _, w in totals}):
+        mine, theirs = totals.get((player.id, w), 0.0), totals.get((rival.id, w), 0.0)
         if mine or theirs:
             record_['wins' if mine > theirs else 'losses' if theirs > mine else 'draws'] += 1
-        w += timedelta(days=7)
     me_pts, rival_pts = weekly_points(player.id, week), weekly_points(rival.id, week)
     return {
         'rival': rival,

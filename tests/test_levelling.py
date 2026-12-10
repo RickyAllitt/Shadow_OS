@@ -15,7 +15,7 @@ def player(name='P', **kw):
 
 def test_new_players_start_on_the_new_curve(client, app, csrf_token):
     assert player('Default').xp_required == 160
-    client.post('/register', data={'username': 'Fresh', 'password': 'pw', 'confirm': 'pw', 'csrf_token': csrf_token})
+    client.post('/register', data={'username': 'Fresh', 'password': 'password1', 'confirm': 'password1', 'csrf_token': csrf_token})
     assert Player.query.filter_by(name='Fresh').one().xp_required == S.calculate_xp_required(1)
 
 

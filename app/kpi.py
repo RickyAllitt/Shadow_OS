@@ -75,25 +75,36 @@ def record_sleep(player, hours):
 
 # ---------------------------------------------------------------- Life Balance
 
-def area_scores(player, at=None):
-    """{area: 0-100} as of `at` (default now). Works historically since events are timestamped."""
+def _effort_rows(player, since, until):
+    """(stat, units, occurred_at) of effort events in [since, until]: only the columns the scores need."""
+    return db.session.query(ActivityEvent.stat, ActivityEvent.units, ActivityEvent.occurred_at).filter(
+        ActivityEvent.player_id == player.id, ActivityEvent.kind == 'effort',
+        ActivityEvent.occurred_at >= since.replace(tzinfo=None),
+        ActivityEvent.occurred_at <= until.replace(tzinfo=None)).all()
+
+
+def area_scores(player, at=None, rows=None):
+    """{area: 0-100} as of `at` (default now). Works historically since events are timestamped.
+    `rows` (from _effort_rows) may cover a wider range; only the window ending at `at` counts."""
     at = _utc(at or datetime.now(timezone.utc))
     since = at - timedelta(days=WINDOW_DAYS)
+    if rows is None:
+        rows = _effort_rows(player, since, at)
     raw = dict.fromkeys(AREAS, 0.0)
-    events = ActivityEvent.query.filter(
-        ActivityEvent.player_id == player.id, ActivityEvent.kind == 'effort',
-        ActivityEvent.occurred_at >= since.replace(tzinfo=None), ActivityEvent.occurred_at <= at.replace(tzinfo=None))
-    for e in events:
-        if e.stat in raw:
-            age_days = max(0.0, (at - _utc(e.occurred_at)).total_seconds() / 86400)
-            raw[e.stat] += (e.units or 0) * 0.5 ** (age_days / HALF_LIFE_DAYS)
+    for stat, units, occurred_at in rows:
+        when = _utc(occurred_at)
+        if stat in raw and since <= when <= at:
+            age_days = max(0.0, (at - when).total_seconds() / 86400)
+            raw[stat] += (units or 0) * 0.5 ** (age_days / HALF_LIFE_DAYS)
     return {a: round(100 * (1 - math.exp(-raw[a] / SCORE_SCALE))) for a in AREAS}
 
 
 def life_balance(player, at=None):
     """Scores with 7-day trends plus the strongest and weakest areas."""
     at = _utc(at or datetime.now(timezone.utc))
-    now, before = area_scores(player, at), area_scores(player, at - timedelta(days=7))
+    week_ago = at - timedelta(days=7)
+    rows = _effort_rows(player, week_ago - timedelta(days=WINDOW_DAYS), at)   # one query for both windows
+    now, before = area_scores(player, at, rows), area_scores(player, week_ago, rows)
     areas = [{'code': a, 'name': AREA_NAMES[a], 'hint': AREA_HINTS[a], 'score': now[a],
               'trend': now[a] - before[a]} for a in AREAS]
     ranked = sorted(areas, key=lambda x: x['score'])

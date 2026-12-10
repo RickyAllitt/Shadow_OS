@@ -253,8 +253,12 @@ def test_create_tables_reraises_other_errors(app, monkeypatch):
 
 
 def test_create_tables_normal_path(app):
+    from sqlalchemy import inspect
     from app import schema_upgrades
-    schema_upgrades.create_tables()  # all tables already exist: no-op, no error
+    db.drop_all()
+    schema_upgrades.create_tables()
+    assert {'player', 'quest', 'activity_event'} <= set(inspect(db.engine).get_table_names())
+    schema_upgrades.create_tables()  # second run: tables exist, no error
 
 
 def _denied(command, table):
@@ -313,3 +317,41 @@ def test_admin_sql_script_matches_models():
     later = (pathlib.Path(__file__).parent.parent / 'scripts/sql/2026-12-09_hardcore_runs_mysql.sql').read_text()
     for col in ('hardcore_until', 'hardcore_days', 'hardcore_runs', 'hardcore_best'):
         assert f'ADD COLUMN IF NOT EXISTS {col} ' in later, col
+
+
+def test_player_id_indexes_added_to_existing_tables_once(app, capsys):
+    """Old databases (no-FK tables, early TiDB) lack player_id indexes: the upgrade adds them, only once."""
+    import pathlib
+    from sqlalchemy import inspect, text
+    from app import schema_upgrades
+    with db.engine.begin() as conn:
+        conn.execute(text('DROP INDEX ix_quest_player_id'))
+    leading = lambda t: [ix['column_names'][0] for ix in inspect(db.engine).get_indexes(t)]
+    assert 'player_id' not in leading('quest')
+
+    schema_upgrades.run_schema_upgrades()
+    schema_upgrades.run_schema_upgrades()
+    assert leading('quest').count('player_id') == 1
+    assert 'Indexed quest.player_id' in capsys.readouterr().out
+    for table in schema_upgrades.PLAYER_ID_INDEXES:   # fresh databases get them from the models
+        assert leading(table).count('player_id') == 1, table
+        sql = (pathlib.Path(__file__).parent.parent / 'scripts/sql/2026-12-10_player_indexes_mysql.sql').read_text()
+        assert f'ix_{table}_player_id ON test.{table} (player_id)' in sql
+
+
+def test_index_denied_only_warns(app, monkeypatch, capsys):
+    from sqlalchemy import text
+    from app import schema_upgrades
+    with db.engine.begin() as conn:
+        conn.execute(text('DROP INDEX ix_shadow_player_id'))
+
+    class DeniedEngine:
+        dialect = db.engine.dialect
+        def begin(self):
+            raise _denied('INDEX', 'shadow')
+
+    real_engine = db.engine
+    monkeypatch.setattr(type(db), 'engine', property(lambda self: DeniedEngine()))
+    monkeypatch.setattr(schema_upgrades, 'inspect', lambda _e: __import__('sqlalchemy').inspect(real_engine))
+    schema_upgrades._ensure_player_id_index('shadow')            # no exception: indexes are optional
+    assert 'Not allowed to index shadow.player_id' in capsys.readouterr().out

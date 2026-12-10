@@ -73,7 +73,7 @@ def test_locale_settings_route(auth_client, app, csrf_token):
 
 def test_registration_records_device_timezone(client, app, csrf_token):
     for name, tz, expected in (('Lisbon', 'Europe/Lisbon', 'Europe/Lisbon'), ('Bogus', 'Not/AZone', 'Europe/Madrid')):
-        client.post('/register', data={'username': name, 'password': 'pw', 'confirm': 'pw', 'timezone': tz,
+        client.post('/register', data={'username': name, 'password': 'password1', 'confirm': 'password1', 'timezone': tz,
                                        'csrf_token': csrf_token})
         assert Player.query.filter_by(name=name).one().timezone == expected
 
@@ -137,10 +137,38 @@ def test_create_raid_validation_and_limit(app):
                       (('Run', 'km', 10, 0), 'Duration'), (('Run', 'km', 10, 91), 'Duration')):
         raid, msg = social.create_raid(p, *args)
         assert raid is None and err in msg
+    leaders = [p] + [player(f'Leader {i}') for i in range(3)]
     for i in range(social.MAX_ACTIVE_RAIDS):
-        assert social.create_raid(p, f'Raid {i}', 'km', 10, 7)[0]
-    raid, msg = social.create_raid(p, 'One too many', 'km', 10, 7)
+        assert social.create_raid(leaders[i // 2], f'Raid {i}', 'km', 10, 7)[0]
+    raid, msg = social.create_raid(leaders[3], 'One too many', 'km', 10, 7)
     assert raid is None and 'already 5 active raids' in msg
+
+
+def test_raids_started_per_day_are_limited(app):
+    p = player('Leader')
+    for i in range(social.MAX_RAIDS_STARTED_PER_DAY):
+        raid, _ = social.create_raid(p, f'Raid {i}', 'km', 10, 7)
+        social.cancel_raid(p, raid)                       # cancelling doesn't give a start back
+    raid, msg = social.create_raid(p, 'Spam', 'km', 10, 7)
+    assert raid is None and 'raids a day' in msg
+    Raid.query.update({Raid.created_at: datetime.now(timezone.utc) - timedelta(days=1, minutes=1)})
+    db.session.commit()
+    assert social.create_raid(p, 'Tomorrow', 'km', 10, 7)[0]
+
+
+def test_raid_rewards_are_capped_per_week(app):
+    """Tiny solo raids can't be farmed: a few raid rewards a week, then raids clear for glory only."""
+    p = player('Farmer', xp_required=10**9)
+    for i in range(social.RAID_REWARDS_PER_WEEK + 1):
+        raid, _ = social.create_raid(p, f'Tiny {i}', 'km', 0.01, 1)
+        assert raid, i
+        assert 'RAID CLEARED' in social.contribute(p, raid, 1)[1]
+        Raid.query.update({Raid.created_at: datetime.now(timezone.utc) - timedelta(days=2)})
+        db.session.commit()
+    db.session.refresh(p)
+    assert p.xp == social.RAID_REWARD_XP * social.RAID_REWARDS_PER_WEEK
+    assert p.coins == social.RAID_REWARD_COINS * social.RAID_REWARDS_PER_WEEK
+    assert 'glory only' in Notification.query.filter_by(player_id=p.id).order_by(Notification.id.desc()).first().message
 
 
 def test_new_raid_notifies_everyone_else(app):
@@ -291,8 +319,9 @@ def test_icon_helper_and_sprite(app):
     from flask import render_template_string
     with app.test_request_context():
         out = render_template_string("{{ icon('skull') }}")
-        assert out == ('<svg class="icon icon-skull " aria-hidden="true" focusable="false">'
-                       '<use href="/static/icons/sprite.svg#i-skull"></use></svg>')
+        import re
+        assert re.fullmatch(r'<svg class="icon icon-skull " aria-hidden="true" focusable="false">'
+                            r'<use href="/static/icons/sprite\.svg\?v=[0-9a-f]+#i-skull"></use></svg>', out), out
         labelled = render_template_string("{{ icon('crown', 'icon-gold', label='Leader <1>') }}")
         assert 'role="img" aria-label="Leader &lt;1&gt;"' in labelled and 'icon-gold' in labelled
         with pytest.raises(ValueError, match="Unknown icon 'nope'"):

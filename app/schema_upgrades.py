@@ -178,6 +178,36 @@ def _rescale_xp_to_current_curve():
         print(f">> SCHEMA: Rescaled XP for {changed} player(s) to the current level curve.")
 
 
+# Every per-player table is read by player_id on most pages. Tables created through the no-foreign-key
+# path (or by old TiDB versions, which ignored FOREIGN KEY) have no index there, so each lookup scans
+# the whole table.
+PLAYER_ID_INDEXES = ('quest', 'inventory', 'purchase_log', 'daily_snapshot', 'player_title', 'shadow',
+                     'notification', 'push_subscription', 'raid_contribution')
+
+
+def _ensure_player_id_index(table):
+    """CREATE INDEX ix_<table>_player_id unless some index already starts with player_id. Optional:
+    a database user without the INDEX privilege only gets a warning (see scripts/sql/)."""
+    engine = db.engine
+    inspector = inspect(engine)
+    if table not in inspector.get_table_names():
+        return
+    if any((ix.get('column_names') or [None])[0] == 'player_id' for ix in inspector.get_indexes(table)):
+        return
+    quote = '`' if engine.dialect.name in ('mysql', 'mariadb') else '"'
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(f'CREATE INDEX {quote}ix_{table}_player_id{quote} '
+                              f'ON {quote}{table}{quote} ({quote}player_id{quote})'))
+    except OperationalError as exc:
+        if _denied_detail(exc) is None:
+            raise
+        print(f">> SCHEMA: Not allowed to index {table}.player_id (pages still work, just slower). "
+              f"Run scripts/sql/2026-12-10_player_indexes_mysql.sql as the database admin.", flush=True)
+        return
+    print(f">> SCHEMA: Indexed {table}.player_id.", flush=True)
+
+
 def run_schema_upgrades():
     # Werkzeug password hashes are ~100-170 chars; the legacy column was VARCHAR(64).
     _widen_varchar('player', 'password_hash', 255)
@@ -219,4 +249,6 @@ def run_schema_upgrades():
     _add_column('player', 'rest_weekday', 'INTEGER')
     _add_column('player', 'rest_day_date', 'DATE')
     _normalize_conditions()
+    for table in PLAYER_ID_INDEXES:
+        _ensure_player_id_index(table)
     _rescale_xp_to_current_curve()

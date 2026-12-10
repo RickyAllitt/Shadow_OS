@@ -202,6 +202,7 @@ def test_push_success_sends_payload(app, vapid_env, monkeypatch):
     assert kwargs['subscription_info']['endpoint'] == 'https://push.example/1'
     assert '"title": "Title"' in kwargs['data'] and kwargs['ttl'] == 86400
     assert kwargs['vapid_claims'] == {'sub': 'mailto:me@example.com'}
+    assert kwargs['timeout'] == S.PUSH_TIMEOUT_SECONDS and kwargs['requests_session'] is S._push_session()
     assert Notification.query.count() == 0
 
 

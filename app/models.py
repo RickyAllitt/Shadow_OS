@@ -1,6 +1,7 @@
 from .extensions import db, login_manager
 from flask_login import UserMixin
 from datetime import datetime, timezone
+from sqlalchemy.orm import validates
 import hashlib
 import hmac
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -148,7 +149,7 @@ class Quest(db.Model):
     title = db.Column(db.String(100), nullable=False)
     description = db.Column(db.Text, nullable=True) # Optional detailed description
     rank = db.Column(db.String(10), default="E") 
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False) 
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True) 
     
     # Rewards
     xp_reward = db.Column(db.Integer, default=10)
@@ -210,18 +211,18 @@ class RewardItem(db.Model):
 
 class Inventory(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     item_id = db.Column(db.Integer, db.ForeignKey('reward_item.id'), nullable=False)
     is_equipped = db.Column(db.Boolean, default=False)
     acquired_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     player = db.relationship('Player', backref=db.backref('inventory', lazy=True, cascade="all, delete-orphan"))
-    item = db.relationship('RewardItem')
+    item = db.relationship('RewardItem', lazy='joined')  # every use of an inventory row needs its item
 
 class PurchaseLog(db.Model):
     """ History of purchased items. Resets on weekly reset (Sunday). """
     id = db.Column(db.Integer, primary_key=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     item_name = db.Column(db.String(100), nullable=False) # Snapshot of name
     cost = db.Column(db.Integer, nullable=False) # Snapshot of cost
     purchased_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -235,7 +236,7 @@ class PurchaseLog(db.Model):
 class DailySnapshot(db.Model):
     """ Tracks player progress over time for Analytics. """
     id = db.Column(db.Integer, primary_key=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     player = db.relationship('Player', backref=db.backref('snapshots', cascade="all, delete-orphan"))
     date = db.Column(db.Date, nullable=False, default=lambda: datetime.now(timezone.utc).date())
     
@@ -264,7 +265,7 @@ class Title(db.Model):
 class PlayerTitle(db.Model):
     """ Association table for unlocked titles """
     id = db.Column(db.Integer, primary_key=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'))
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), index=True)
     title_id = db.Column(db.Integer, db.ForeignKey('title.id'))
     unlocked_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     
@@ -278,7 +279,7 @@ class Shadow(db.Model):
     Provide permanent passive buffs.
     """
     id = db.Column(db.Integer, primary_key=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     original_quest_name = db.Column(db.String(100), nullable=False)
     rank = db.Column(db.String(10), default='S')
     extracted_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -298,9 +299,15 @@ class Notification(db.Model):
     System Notifications (Alerts, Reminders, Warnings).
     """
     id = db.Column(db.Integer, primary_key=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     message = db.Column(db.String(255), nullable=False)
     category = db.Column(db.String(20), default="info") # info, warning, error, success
+
+    @validates('message')
+    def _fit_message(self, _key, value):
+        # Messages quote titles, names and error lists; MySQL (TiDB) rejects anything over the column size
+        value = value or ''
+        return value if len(value) <= 255 else value[:254] + '…'
     is_read = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
@@ -311,7 +318,7 @@ class PushSubscription(db.Model):
     Stores browser Web Push subscription data for sending background notifications.
     """
     id = db.Column(db.Integer, primary_key=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     endpoint = db.Column(db.Text, nullable=False, unique=True)
     p256dh = db.Column(db.String(255), nullable=False)
     auth = db.Column(db.String(255), nullable=False)
@@ -403,7 +410,7 @@ class Raid(db.Model):
 class RaidContribution(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     raid_id = db.Column(db.Integer, db.ForeignKey('raid.id'), nullable=False, index=True)
-    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     amount = db.Column(db.Float, nullable=False)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 

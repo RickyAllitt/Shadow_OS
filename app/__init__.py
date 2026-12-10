@@ -21,6 +21,8 @@ def create_app(config_class=Config):
     login_manager.login_view = 'auth.login'
 
     register_template_filters(app)
+    register_security_headers(app)
+    register_static_caching(app)
 
     # Register Blueprints
     from .routes.main import bp as main_bp
@@ -30,6 +32,74 @@ def create_app(config_class=Config):
     app.register_blueprint(auth_bp)
 
     return app
+
+
+# Inline <script> blocks and onclick= handlers are used throughout, so scripts need 'unsafe-inline';
+# the policy still stops scripts from any other site (third-party libraries are in static/vendor/), framing (clickjacking), plugins, <base> hijacking,
+# forms posting elsewhere and data being sent to other hosts.
+CONTENT_SECURITY_POLICY = "; ".join([
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "media-src 'self'",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+
+
+def register_security_headers(app):
+    @app.after_request
+    def security_headers(response):
+        h = response.headers
+        h.setdefault('X-Content-Type-Options', 'nosniff')
+        h.setdefault('X-Frame-Options', 'DENY')
+        h.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        h.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+        if response.mimetype == 'text/html':
+            h.setdefault('Content-Security-Policy', CONTENT_SECURITY_POLICY)
+        if app.config.get('HTTPS_ONLY'):
+            h.setdefault('Strict-Transport-Security', 'max-age=31536000')
+        return response
+
+
+def register_static_caching(app):
+    """
+    url_for('static', ...) gets ?v=<file timestamp>, so a deploy that changes a file changes its URL.
+    Versioned URLs are then cached for a year: pages stop re-checking every CSS/JS file on each load.
+    Unversioned paths (sounds, the service worker) keep the default check-every-time behaviour.
+    """
+    import os
+    versions = {}
+
+    @app.url_defaults
+    def static_version(endpoint, values):
+        if endpoint != 'static' or 'v' in values or 'filename' not in values:
+            return
+        name = values['filename']
+        if name not in versions:
+            try:
+                versions[name] = format(int(os.path.getmtime(os.path.join(app.static_folder, name))), 'x')
+            except OSError:
+                versions[name] = None
+        if versions[name]:
+            values['v'] = versions[name]
+
+    @app.after_request
+    def cache_versioned_static(response):
+        from flask import request
+        if request.endpoint == 'static' and request.args.get('v') and response.status_code == 200:
+            response.cache_control.public = True
+            response.cache_control.max_age = 31536000
+            response.cache_control.immutable = True
+            response.cache_control.no_cache = None
+        return response
 
 
 def _sprite_icon_names(app):

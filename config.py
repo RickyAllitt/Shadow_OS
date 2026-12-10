@@ -33,6 +33,11 @@ if not _secret_key:
     print(">> WARNING: SECRET_KEY not set. Using a random per-process key; sessions will not persist.")
 
 
+# Served over HTTPS (Render sets RENDER=true; COOKIE_SECURE=1/0 overrides): cookies are only ever sent
+# over HTTPS, and browsers are told to always use HTTPS (HSTS). Off for local http:// development.
+HTTPS_ONLY = (os.environ.get('COOKIE_SECURE') or ('1' if os.environ.get('RENDER') else '0')).lower() in ('1', 'true', 'yes')
+
+
 class Config:
     SECRET_KEY = _secret_key
     SQLALCHEMY_DATABASE_URI = database_url or 'sqlite:///system.db'
@@ -50,5 +55,12 @@ class Config:
     REMEMBER_COOKIE_REFRESH_EACH_REQUEST = True
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_SAMESITE = 'Lax'
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    SESSION_COOKIE_SECURE = HTTPS_ONLY
+    REMEMBER_COOKIE_SECURE = HTTPS_ONLY
+    HTTPS_ONLY = HTTPS_ONLY
+    # No legitimate form or JSON body comes close; caps memory use and the size of stored text
+    MAX_CONTENT_LENGTH = 1024 * 1024
     # Form tokens last as long as the login instead of 1 hour (a page left open would fail to submit)
     WTF_CSRF_TIME_LIMIT = None
