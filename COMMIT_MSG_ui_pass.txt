@@ -3,6 +3,9 @@ Fix layout issues across phone and PC
 - Penalty and vacation screens: moved out of the page container (the debuff
   flicker effect shifted them 85px and cut them off on phones); they now
   scroll if the screen is short.
+- Big monitors (1500px+): the page widens from 1200px to 1640px and the
+  dashboard puts Quests in their own column on the right, instead of below
+  everything with empty space under the sidebar.
 - Popups: limited to the screen height and scroll inside; delete-account and
   clear-logs buttons no longer wrap.
 - Shared u-* utility classes moved to utilities.css and loaded on every page

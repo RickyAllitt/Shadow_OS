@@ -44,7 +44,7 @@ a {
 /* UTILS */
 .system-container {
     width: 100%;
-    max-width: 1200px;
+    max-width: var(--page-max);
     padding: var(--spacing-md);
     transition: all 0.5s ease;
 }
@@ -818,7 +818,7 @@ body.glitch-theme b {
     justify-content: space-between;
     align-items: center;
     gap: 10px;
-    max-width: 1200px;
+    max-width: var(--page-max);
     margin: 0 auto;
     padding: 10px var(--spacing-md) 6px;
 }
@@ -889,7 +889,7 @@ body.glitch-theme b {
 .app-nav-links {
     display: flex;
     gap: 4px;
-    max-width: 1200px;
+    max-width: var(--page-max);
     margin: 0 auto;
     padding: 0 var(--spacing-md) 8px;
     overflow-x: auto;

@@ -1217,6 +1217,30 @@
 
 .btn-rest:hover { background: rgba(80, 250, 123, 0.12); }
 
+/* Big monitors: quests get their own column on the right instead of sitting below everything */
+@media (min-width: 1500px) {
+    .dash-stack {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr);
+        gap: 25px;
+        align-items: start;
+    }
+
+    .dash-stack > .dash-quests {
+        margin-top: 0 !important;
+    }
+
+    /* the status column is narrower here: keep all five stats on one row */
+    .stat-grid.stat-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .commands-grid.commands-grid {
+        grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+    }
+}
+
 .rest-note {
     font-size: 0.75rem;
     color: var(--color-text-muted);

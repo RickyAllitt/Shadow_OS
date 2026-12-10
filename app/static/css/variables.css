@@ -38,7 +38,17 @@
     --spacing-md: 16px;
     --spacing-lg: 24px;
 
+    /* Page width: nav and content line up. Wider on big monitors (see below). */
+    --page-max: 1200px;
+
     /* Borders */
     --border-radius: 8px;
     --border-width: 1px;
+}
+
+/* Big monitors: 1200px left most of the screen empty */
+@media (min-width: 1500px) {
+    :root {
+        --page-max: 1640px;
+    }
 }
