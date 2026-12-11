@@ -247,6 +247,7 @@ def test_create_tables_reraises_other_errors(app, monkeypatch):
     from sqlalchemy.exc import OperationalError
     from app import schema_upgrades
     boom = OperationalError('CREATE TABLE x', {}, pymysql.err.OperationalError(2003, "Can't connect"))
+    db.metadata.tables['kudos'].drop(db.engine)  # something to create
     monkeypatch.setattr(db, 'create_all', lambda: (_ for _ in ()).throw(boom))
     with pytest.raises(OperationalError):
         schema_upgrades.create_tables()
@@ -261,6 +262,29 @@ def test_create_tables_normal_path(app):
     schema_upgrades.create_tables()  # second run: tables exist, no error
 
 
+def test_create_tables_skips_create_all_when_every_table_exists(app, monkeypatch):
+    # The usual startup: one query, not create_all's check per table (each a round trip on a remote DB)
+    from app import schema_upgrades
+    monkeypatch.setattr(db, 'create_all', lambda: pytest.fail('create_all should not run'))
+    schema_upgrades.create_tables()
+
+
+def test_schema_upgrades_and_seeding_make_few_queries(app):
+    # Startup time on a sleeping host is the wake-up request's wait; keep it to a handful of queries
+    from sqlalchemy import event
+    from app.schema_upgrades import create_tables, run_schema_upgrades
+    from app.services import seed_database
+    create_tables(); run_schema_upgrades(); seed_database()  # first run fills the shop and titles
+    statements = []
+    listener = lambda conn, cursor, stmt, *a: statements.append(stmt)
+    event.listen(db.engine, 'before_cursor_execute', listener)
+    try:
+        create_tables(); run_schema_upgrades(); seed_database()
+    finally:
+        event.remove(db.engine, 'before_cursor_execute', listener)
+    assert len(statements) < 40, len(statements)  # was ~150 before caching and batching
+
+
 def _denied(command, table):
     import pymysql
     from sqlalchemy.exc import OperationalError
@@ -270,6 +294,7 @@ def _denied(command, table):
 
 def test_create_denied_raises_clear_schema_error(app, monkeypatch):
     from app import schema_upgrades
+    db.metadata.tables['kudos'].drop(db.engine)
     monkeypatch.setattr(db, 'create_all', lambda: (_ for _ in ()).throw(_denied('CREATE', 'activity_event')))
     with pytest.raises(schema_upgrades.SchemaPermissionError) as info:
         schema_upgrades.create_tables()
@@ -279,6 +304,7 @@ def test_create_denied_raises_clear_schema_error(app, monkeypatch):
 
 def test_create_denied_during_no_fk_fallback_raises_clear_schema_error(app, monkeypatch):
     from app import schema_upgrades
+    db.metadata.tables['kudos'].drop(db.engine)
     monkeypatch.setattr(db, 'create_all', lambda: (_ for _ in ()).throw(_references_denied()))
     monkeypatch.setattr(schema_upgrades, '_create_missing_tables_without_foreign_keys',
                         lambda: (_ for _ in ()).throw(_denied('CREATE', 'activity_event')))

@@ -35,6 +35,9 @@ def create_tables():
     (seen on TiDB Cloud). In that case the missing tables are created WITHOUT database-level
     foreign keys; the ORM still enforces the relationships and cascades in the app.
     """
+    existing = set(inspect(db.engine).get_table_names())
+    if all(table.name in existing for table in db.metadata.sorted_tables):
+        return  # usual startup: one query instead of create_all's check per table
     try:
         db.create_all()
     except OperationalError as exc:
@@ -72,13 +75,29 @@ def _create_missing_tables_without_foreign_keys():
     return created
 
 
+# One Inspector per run_schema_upgrades(): it caches table, column and index lookups, so startup makes a
+# handful of schema queries instead of ~70 (each a network round trip to the database). This matters on
+# hosts that sleep: the request that wakes the app waits for startup to finish.
+_shared_inspector = None
+
+
+def _inspector():
+    return _shared_inspector if _shared_inspector is not None else inspect(db.engine)
+
+
+def _schema_changed():
+    """After DDL, drop cached lookups so later checks see the change."""
+    if _shared_inspector is not None:
+        _shared_inspector.clear_cache()
+
+
 def _widen_varchar(table, column, length):
     engine = db.engine
     dialect = engine.dialect.name
     if dialect == 'sqlite':
         return  # SQLite does not enforce VARCHAR lengths
 
-    inspector = inspect(engine)
+    inspector = _inspector()
     if table not in inspector.get_table_names():
         return
     cols = {c['name']: c for c in inspector.get_columns(table)}
@@ -105,13 +124,14 @@ def _widen_varchar(table, column, length):
         if detail is None:
             raise
         raise SchemaPermissionError(ADMIN_SQL_HINT.format(detail=detail)) from exc
+    _schema_changed()
     print(f">> SCHEMA: Widened {table}.{column} to VARCHAR({length}).")
 
 
 def _add_column(table, column, ddl_type):
     """ALTER TABLE ... ADD COLUMN if the column is missing (SQLite, Postgres and MySQL)."""
     engine = db.engine
-    inspector = inspect(engine)
+    inspector = _inspector()
     if table not in inspector.get_table_names():
         return  # create_all() will build the table with every column
     if column in {c['name'] for c in inspector.get_columns(table)}:
@@ -128,6 +148,7 @@ def _add_column(table, column, ddl_type):
         if detail is None:
             raise
         raise SchemaPermissionError(ADMIN_SQL_HINT.format(detail=detail)) from exc
+    _schema_changed()
     print(f">> SCHEMA: Added {table}.{column}.")
 
 
@@ -145,7 +166,7 @@ def _cap_daily_ranks():
 def _normalize_conditions():
     """Legacy rows used 'Healthy'/'Normal'; the game now uses NORMAL / WELL RESTED / TIRED."""
     from app.models import Player  # ORM update quotes the reserved word `condition` per dialect
-    if 'player' not in inspect(db.engine).get_table_names():
+    if 'player' not in _inspector().get_table_names():
         return
     count = Player.query.filter(
         or_(Player.condition.is_(None), Player.condition.in_(['Healthy', 'Normal']))
@@ -162,7 +183,7 @@ def _rescale_xp_to_current_curve():
     """
     from app.models import Player
     from app.services import calculate_xp_required
-    if 'player' not in inspect(db.engine).get_table_names():
+    if 'player' not in _inspector().get_table_names():
         return
     changed = 0
     for p in Player.query.all():
@@ -189,7 +210,7 @@ def _ensure_player_id_index(table):
     """CREATE INDEX ix_<table>_player_id unless some index already starts with player_id. Optional:
     a database user without the INDEX privilege only gets a warning (see scripts/sql/)."""
     engine = db.engine
-    inspector = inspect(engine)
+    inspector = _inspector()
     if table not in inspector.get_table_names():
         return
     if any((ix.get('column_names') or [None])[0] == 'player_id' for ix in inspector.get_indexes(table)):
@@ -205,10 +226,20 @@ def _ensure_player_id_index(table):
         print(f">> SCHEMA: Not allowed to index {table}.player_id (pages still work, just slower). "
               f"Run scripts/sql/2026-12-10_player_indexes_mysql.sql as the database admin.", flush=True)
         return
+    _schema_changed()
     print(f">> SCHEMA: Indexed {table}.player_id.", flush=True)
 
 
 def run_schema_upgrades():
+    global _shared_inspector
+    _shared_inspector = inspect(db.engine)
+    try:
+        _run_schema_upgrades()
+    finally:
+        _shared_inspector = None
+
+
+def _run_schema_upgrades():
     # Werkzeug password hashes are ~100-170 chars; the legacy column was VARCHAR(64).
     _widen_varchar('player', 'password_hash', 255)
     # Measured quests

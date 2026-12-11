@@ -87,8 +87,9 @@ def coin_multiplier(player):
     return 1 + active_title_buff(player).get('coins', 0)
 
 def seed_titles():
+    existing = {row.name: row for row in Title.query.all()}  # one query, not one per title (startup time)
     for t in TITLE_DEFINITIONS:
-        row = Title.query.filter_by(name=t['name']).first()
+        row = existing.get(t['name'])
         if not row:
             row = Title(name=t['name'])
             db.session.add(row)
@@ -147,8 +148,9 @@ def seed_database():
         {'name': "Wings of the Void", 'cost': 10000, 'stock': 1, 'currency': 'coins', 'item_type': 'equipment', 'stat_bonus': 'AGI', 'stat_value': 50, 'slot': 'accessory'},
     ]
 
+    stocked = {name for (name,) in db.session.query(RewardItem.name)}
     for item_data in desired_items:
-        if not RewardItem.query.filter_by(name=item_data['name']).first():
+        if item_data['name'] not in stocked:
             new_item = RewardItem(
                 name=item_data['name'],
                 cost=item_data['cost'],
