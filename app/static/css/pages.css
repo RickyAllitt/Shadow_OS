@@ -54,6 +54,20 @@
     transition: all 0.3s;
 }
 
+.focus-button-begin.focus-button-begin {
+    background: rgba(0, 255, 255, 0.08);
+    border: 1px solid cyan;
+    color: cyan;
+    padding: 8px 20px;
+    cursor: pointer;
+    transition: all 0.3s;
+}
+
+.focus-button-begin.focus-button-begin:hover {
+    background: rgba(0, 255, 255, 0.18);
+    box-shadow: 0 0 10px cyan;
+}
+
 .focus-skip-rest-btn.focus-skip-rest-btn {
     background: transparent;
     border: 1px solid #4caf50;

@@ -91,7 +91,7 @@ def test_tick_runs_everything_and_isolates_failures(app, monkeypatch):
     monkeypatch.setattr(tasks, 'send_due_deadline_reminders', boom)
     results = tasks.run_due_tasks(app)
     assert results['deadlines'] == 'error: RuntimeError'
-    assert results['purged'] == 1 and set(results) == {'reminders', 'deadlines', 'weekly_reports', 'purged', 'gates', 'daily_reviews'}
+    assert results['purged'] == 1 and set(results) == {'reminders', 'deadlines', 'weekly_reports', 'purged', 'gates', 'daily_reviews', 'focus_rest'}
 
 
 # --- HTTP wake-up hook ---
@@ -108,7 +108,7 @@ def test_tasks_endpoint_requires_secret_header(client, app, monkeypatch):
     assert client.get('/tasks/run?key=s3cret-value').status_code == 403  # never via URL
     r = client.post('/tasks/run', headers={'X-Cron-Secret': 's3cret-value'})  # no CSRF token needed
     assert r.status_code == 200 and r.get_json()['ok']
-    assert set(r.get_json()['results']) == {'reminders', 'deadlines', 'weekly_reports', 'purged', 'gates', 'daily_reviews'}
+    assert set(r.get_json()['results']) == {'reminders', 'deadlines', 'weekly_reports', 'purged', 'gates', 'daily_reviews', 'focus_rest'}
     assert client.get('/tasks/run', headers={'Authorization': 'Bearer s3cret-value'}).status_code == 200
 
 
@@ -136,7 +136,9 @@ def test_scheduler_registers_tick(app, monkeypatch, tmp_path):
         assert tasks.register_background_jobs(app, s) is True
         job = s.get_job('due_tasks')
         assert job is not None and job.trigger.interval == timedelta(minutes=tasks.TICK_MINUTES)
-        assert tasks.register_background_jobs(app, s) is True and len(s.get_jobs()) == 1  # no duplicates
+        rest = s.get_job('focus_rest_reminders')  # rest-over pushes shouldn't wait for the 5-minute tick
+        assert rest is not None and rest.trigger.interval == timedelta(minutes=1)
+        assert tasks.register_background_jobs(app, s) is True and len(s.get_jobs()) == 2  # no duplicates
     finally:
         s.shutdown(wait=False)
         app.config['TESTING'] = True

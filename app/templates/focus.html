@@ -293,7 +293,10 @@
     <div class="fail-msg" id="failMsg">CONNECTION LOST.<br>PROTOCOL FAILED.</div>
 
     <div class="focus-div-2">
-        <button class="focus-button-pause" onclick="pauseSession()"
+        <button class="focus-button-begin" id="beginRoundBtn" onclick="beginNextRound()" style="display: none;">
+            BEGIN ROUND
+        </button>
+        <button class="focus-button-pause" id="pauseBtn" onclick="pauseSession()"
 
             onmouseover="this.style.backgroundColor='rgba(255, 215, 0, 0.1)'; this.style.boxShadow='0 0 10px #ffd700';"
             onmouseout="this.style.backgroundColor='transparent'; this.style.boxShadow='none';">
@@ -409,6 +412,7 @@
     let blurTime = null;
     let hasFailed = false;
     let completedMinutesInSession = 0;
+    let awaitingStart = false; // rest is over; the next focus round waits for BEGIN ROUND
 
     // PAUSE STATE
     let isPaused = false;
@@ -432,7 +436,7 @@
             focusMinutes, restMinutes, totalRounds, currentRound,
             isFocus, endTime,
             isPaused, pausedRemainingMs, pauseEndTime,
-            completedMinutesInSession,
+            completedMinutesInSession, awaitingStart,
             timestamp: Date.now()
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -461,6 +465,7 @@
             pausedRemainingMs = state.pausedRemainingMs || 0;
             pauseEndTime = state.pauseEndTime || 0;
             completedMinutesInSession = state.completedMinutesInSession || 0;
+            awaitingStart = state.awaitingStart || false;
 
             const now = Date.now();
 
@@ -492,6 +497,11 @@
 
             // Load void tasks
             loadVoidTasks();
+
+            if (awaitingStart) {
+                showAwaitingNextRound();
+                return true;
+            }
 
             // Restart Timer or Pause State
             if (isPaused) {
@@ -551,11 +561,35 @@
 
         updateUI("FOCUS PHASE", "cyan");
         document.getElementById('skipRestBtn').style.display = 'none';
+        document.getElementById('beginRoundBtn').style.display = 'none';
+        document.getElementById('pauseBtn').style.display = '';
 
         // Update more frequently to catch end time accurately, but logic handles drift
         if (timerId) clearInterval(timerId);
         timerId = setInterval(tick, 1000);
         tick(); // Immediate update
+    }
+
+    // Server-side rest reminders: the page's own notification can't fire while the phone sleeps,
+    // so the server pushes "rest over" (and a nudge later) unless the next round has begun.
+    function postFocus(url, body) {
+        return fetch(url, {
+            method: 'POST', keepalive: true,
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+            },
+            body: JSON.stringify(body || {})
+        }).catch(() => {});
+    }
+
+    function reportRestToServer(remainingMs) {
+        if (currentRound >= totalRounds) return; // the last rest ends the session: nothing to begin
+        postFocus('/focus/rest', { seconds: Math.max(1, Math.ceil(remainingMs / 1000)), next_round: currentRound + 1 });
+    }
+
+    function clearRestOnServer() {
+        postFocus('/focus/rest/clear');
     }
 
     function startRest() {
@@ -564,6 +598,7 @@
         endTime = Date.now() + (durationSeconds * 1000);
 
         saveState();
+        reportRestToServer(durationSeconds * 1000);
 
         updateUI("RECOVERY PHASE", "#4caf50"); // Green for rest
         document.getElementById('skipRestBtn').style.display = 'block';
@@ -596,7 +631,8 @@
             if ('Notification' in window && Notification.permission === 'granted') {
                 const title = isFocus ? "FOCUS COMPLETE" : "REST COMPLETE";
                 const options = {
-                    body: isFocus ? "Good work. Take a break." : "Break over. Return to focus.",
+                    body: isFocus ? "Good work. Take a break."
+                        : (currentRound < totalRounds ? `Break over. Tap BEGIN to start round ${currentRound + 1}.` : "Protocol complete."),
                     icon: "{{ url_for('static', filename='icons/icon-192.png', v=2) }}",
                     badge: "{{ url_for('static', filename='icons/badge-72.png', v=2) }}",
                     tag: 'focus-timer'
@@ -619,10 +655,36 @@
                 if (currentRound > totalRounds) {
                     finishProtocol();
                 } else {
-                    startRound();
+                    awaitNextRound();
                 }
             }
         }
+    }
+
+    // Rest is over: hold at 00:00 until the hunter is back and taps BEGIN ROUND
+    function awaitNextRound() {
+        awaitingStart = true;
+        endTime = 0;
+        saveState();
+        showAwaitingNextRound();
+    }
+
+    function showAwaitingNextRound() {
+        updateUI("REST COMPLETE", "gold");
+        updateTimerDisplay(0);
+        document.getElementById('skipRestBtn').style.display = 'none';
+        document.getElementById('pauseBtn').style.display = 'none';
+        const btn = document.getElementById('beginRoundBtn');
+        btn.innerText = `BEGIN ROUND ${currentRound}`;
+        btn.style.display = '';
+    }
+
+    function beginNextRound() {
+        if (!awaitingStart) return;
+        primeAudio();
+        clearRestOnServer();
+        awaitingStart = false;
+        startRound();
     }
 
     function updateUI(statusText, color) {
@@ -652,7 +714,7 @@
             statusEl.innerText = data.msg || "REWARDS SECURED";
             statusEl.style.color = "gold";
             setTimeout(() => {
-                if (!isFocus) {
+                if (!isFocus && !awaitingStart) {
                     statusEl.innerText = "RECOVERY PHASE";
                     statusEl.style.color = "#4caf50";
                 }
@@ -717,7 +779,9 @@
         if (partialMinutesToSave > 0) {
             htmlMsg += `CURRENT ROUND SALVAGE: <span class="focus-span-partialminutestosave-minutes">${partialMinutesToSave} MINUTES</span> WILL BE SAVED.`;
         } else {
-            if (completedMinutesInSession > 0) {
+            if (awaitingStart) {
+                // between rounds: nothing in progress to cancel
+            } else if (completedMinutesInSession > 0) {
                 htmlMsg += `<span class="focus-span-current-round">CURRENT ROUND (REST) CANCELLED.</span>`;
             } else {
                 htmlMsg += `<span class="focus-span-warning-data">WARNING: NO DATA WILL BE SAVED.</span>`;
@@ -733,6 +797,7 @@
     }
 
     async function confirmAbort() {
+        clearRestOnServer();
         clearState();
         if (timerId) clearInterval(timerId);
 
@@ -757,7 +822,7 @@
 
     // PAUSE LOGIC
     function pauseSession() {
-        if (hasFailed || isPaused) return;
+        if (hasFailed || isPaused || awaitingStart) return;
 
         isPaused = true;
         document.getElementById('pauseModal').style.display = 'flex';
@@ -772,6 +837,7 @@
         pauseEndTime = now + (MAX_PAUSE_MINUTES * 60 * 1000);
 
         saveState();
+        if (!isFocus) clearRestOnServer(); // the rest's end moves; re-sent on resume
 
         if (pauseTimerId) clearInterval(pauseTimerId);
         pauseTimerId = setInterval(pauseTick, 1000);
@@ -810,6 +876,7 @@
         }
 
         endTime = Date.now() + pausedRemainingMs;
+        if (!isFocus) reportRestToServer(pausedRemainingMs);
         pausedRemainingMs = 0;
         pauseEndTime = 0;
 
@@ -821,6 +888,7 @@
     }
 
     async function autoAbortFromPause() {
+        clearRestOnServer();
         clearState();
         if (pauseTimerId) clearInterval(pauseTimerId);
 
@@ -868,6 +936,7 @@
     function confirmSkipRest() {
         closeSkipRestModal();
         if (isFocus) return; // Paranoia check
+        clearRestOnServer();
 
         if (timerId) clearInterval(timerId);
 

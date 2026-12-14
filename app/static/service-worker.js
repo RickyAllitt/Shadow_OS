@@ -44,6 +44,10 @@ self.addEventListener('push', function (event) {
                     url: data.url || '/'
                 }
             };
+            if (data.tag) {
+                options.tag = data.tag;     // replaces the earlier notification with this tag
+                options.renotify = true;    // ...and still buzzes
+            }
 
             event.waitUntil(
                 self.registration.showNotification(data.title || 'SYSTEM ALERT', options)

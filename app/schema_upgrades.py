@@ -279,6 +279,10 @@ def _run_schema_upgrades():
     # Weekly rest day
     _add_column('player', 'rest_weekday', 'INTEGER')
     _add_column('player', 'rest_day_date', 'DATE')
+    # Void rest reminders (push when a rest ends and the next round is waiting)
+    _add_column('player', 'focus_rest_ends_at', 'DATETIME')
+    _add_column('player', 'focus_next_round', 'INTEGER')
+    _add_column('player', 'focus_nudges', 'INTEGER DEFAULT 0')
     _normalize_conditions()
     for table in PLAYER_ID_INDEXES:
         _ensure_player_id_index(table)

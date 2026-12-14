@@ -1505,6 +1505,39 @@ def update_settings():
     db.session.commit()
     return jsonify({'success': True})
 
+MAX_FOCUS_REST_SECONDS = 2 * 60 * 60
+
+
+@bp.route('/focus/rest', methods=['POST'])
+@login_required
+def focus_rest_started():
+    """The Void page started a rest: remember when it ends, so a push can say the next round is waiting."""
+    data = json_body()
+    try:
+        seconds = int(data.get('seconds', 0))
+        next_round = int(data.get('next_round', 0))
+    except (ValueError, TypeError):
+        return jsonify({'success': False}), 400
+    if not 0 < seconds <= MAX_FOCUS_REST_SECONDS or not 0 < next_round <= 100:
+        return jsonify({'success': False}), 400
+    current_user.focus_rest_ends_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=seconds)
+    current_user.focus_next_round = next_round
+    current_user.focus_nudges = 0
+    db.session.commit()
+    return jsonify({'success': True})
+
+
+@bp.route('/focus/rest/clear', methods=['POST'])
+@login_required
+def focus_rest_cleared():
+    """Next round begun, rest skipped or session over: no reminder needed."""
+    if current_user.focus_rest_ends_at is not None:
+        current_user.focus_rest_ends_at = None
+        current_user.focus_nudges = 0
+        db.session.commit()
+    return jsonify({'success': True})
+
+
 @bp.route('/focus_complete', methods=['POST'])
 @login_required
 def focus_complete():

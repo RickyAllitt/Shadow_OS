@@ -303,7 +303,7 @@ def _push_session():
     return _push_http
 
 
-def trigger_push_notification(player_id, title, message, url="/", log_failures=True):
+def trigger_push_notification(player_id, title, message, url="/", log_failures=True, tag=None):
     """
     Sends a Web Push Notification to all devices registered by the player.
     Returns {'devices', 'sent', 'errors'}; failures are also logged to the player's inbox.
@@ -322,7 +322,10 @@ def trigger_push_notification(player_id, title, message, url="/", log_failures=T
     if not subscriptions:
         return result
 
-    payload = json.dumps({"title": title, "message": message, "url": url})
+    payload = {"title": title, "message": message, "url": url}
+    if tag:
+        payload["tag"] = tag  # same tag replaces the earlier notification instead of stacking
+    payload = json.dumps(payload)
     subject = os.getenv("VAPID_SUBJECT") or "mailto:admin@shadow-os.onrender.com"
 
     for sub in subscriptions:

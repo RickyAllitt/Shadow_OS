@@ -9,6 +9,8 @@ triggered over HTTP by an external cron (/tasks/run), which wakes sleeping free-
     Reminders        each player's own reminder time, once per game day     services.send_due_reminders
     Deadline nudges  08:00 in each player's timezone, once per local day    send_due_deadline_reminders
     Weekly Report    any time after Monday 08:00 Madrid, once per week      send_weekly_reports_if_due
+    Void rest over   push when a rest ends, a nudge 10 min later            send_focus_rest_reminders
+                     (also its own 1-minute job, so the first push is on time)
 """
 import fcntl
 import os
@@ -66,6 +68,55 @@ def send_due_deadline_reminders(app_instance, now=None):
                 create_notification(player.id, f"HEADS UP: '{q.title}' is due tomorrow.", "info")
             record(player, 'deadline_check', when=now)
             db.session.commit()
+            sent += 1
+        return sent
+
+
+# ---------------------------------------------------------------- Void rest reminders
+
+FOCUS_NUDGE_AFTER = timedelta(minutes=10)   # second reminder if BEGIN ROUND still hasn't been tapped
+FOCUS_REMINDER_EXPIRY = timedelta(hours=1)  # a rest left this long is abandoned: stop tracking it
+
+
+def _claim_focus_nudge(player_id, ends_at, nudges):
+    """Atomically move a rest from `nudges` to `nudges + 1`; False if another tick got there first."""
+    claimed = Player.query.filter(Player.id == player_id, Player.focus_rest_ends_at == ends_at,
+                                  Player.focus_nudges == nudges
+                                  ).update({Player.focus_nudges: nudges + 1}, synchronize_session=False)
+    db.session.commit()
+    return claimed == 1
+
+
+def send_focus_rest_reminders(app_instance, now=None):
+    """
+    The Void page reports when a rest ends (POST /focus/rest). The page's own notification can't fire
+    while a phone sleeps, so the server pushes "rest over" and, if the next round still hasn't been
+    begun 10 minutes later, one more nudge. Beginning, skipping or aborting clears it.
+    """
+    from app.services import trigger_push_notification
+    with app_instance.app_context():
+        now_naive = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None)
+        due = Player.query.filter(Player.focus_rest_ends_at.isnot(None),
+                                  Player.focus_rest_ends_at <= now_naive).all()
+        sent = 0
+        for player in due:
+            ends_at, nudges = player.focus_rest_ends_at, player.focus_nudges or 0
+            overdue = now_naive - ends_at
+            round_label = f"ROUND {player.focus_next_round}" if player.focus_next_round else "YOUR NEXT ROUND"
+            if overdue > FOCUS_REMINDER_EXPIRY or nudges >= 2:
+                player.focus_rest_ends_at, player.focus_nudges = None, 0
+                db.session.commit()
+                continue
+            if nudges == 0:
+                title, body = "REST COMPLETE", f"Break over. Tap BEGIN to start {round_label.lower()}."
+            elif overdue >= FOCUS_NUDGE_AFTER:
+                minutes = int(overdue.total_seconds() // 60)
+                title, body = f"{round_label} IS WAITING", f"Your rest ended {minutes} min ago. Back to the Void."
+            else:
+                continue
+            if not _claim_focus_nudge(player.id, ends_at, nudges):
+                continue
+            trigger_push_notification(player.id, title, body, url='/focus', log_failures=False, tag='focus-timer')
             sent += 1
         return sent
 
@@ -134,7 +185,8 @@ def run_due_tasks(app_instance, now=None):
     results = {}
     for name, task in (('reminders', send_due_reminders), ('deadlines', send_due_deadline_reminders),
                        ('weekly_reports', send_weekly_reports_if_due), ('purged', purge_old_notifications),
-                       ('gates', refresh_gates), ('daily_reviews', review_dailies)):
+                       ('gates', refresh_gates), ('daily_reviews', review_dailies),
+                       ('focus_rest', send_focus_rest_reminders)):
         try:
             results[name] = task(app_instance, now)
         except Exception as exc:  # keep ticking; surface the error in logs and the HTTP response
@@ -186,6 +238,10 @@ def register_background_jobs(app, scheduler):
         scheduler.add_job(id='due_tasks', func=run_due_tasks, args=[app], trigger='interval',
                           minutes=TICK_MINUTES, coalesce=True, max_instances=1, misfire_grace_time=600,
                           next_run_time=datetime.now(timezone.utc) + timedelta(seconds=30))
+    if not scheduler.get_job('focus_rest_reminders'):
+        # Cheap (one query when nothing is due), and a rest-over push should not wait up to 5 minutes
+        scheduler.add_job(id='focus_rest_reminders', func=send_focus_rest_reminders, args=[app],
+                          trigger='interval', minutes=1, coalesce=True, max_instances=1, misfire_grace_time=60)
     if not scheduler.running:
         scheduler.start()
     print(f">> SYSTEM: Background jobs running (every {TICK_MINUTES} min, pid {os.getpid()}).", flush=True)

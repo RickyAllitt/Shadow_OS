@@ -137,6 +137,11 @@ class Player(UserMixin, db.Model):
     rest_weekday = db.Column(db.Integer, nullable=True)   # 0=Monday ... 6=Sunday, every week; None = off
     rest_day_date = db.Column(db.Date, nullable=True)     # this week's rest day if taken on another day
 
+    # --- VOID REST REMINDERS (see app/tasks.py send_focus_rest_reminders) ---
+    focus_rest_ends_at = db.Column(db.DateTime, nullable=True)   # naive UTC; None = no rest running
+    focus_next_round = db.Column(db.Integer, nullable=True)      # the round BEGIN ROUND will start
+    focus_nudges = db.Column(db.Integer, default=0)              # reminders sent for this rest (0-2)
+
     # --- SETTINGS ---
     settings_audio = db.Column(db.Boolean, default=True)
     settings_music = db.Column(db.Boolean, default=True)
