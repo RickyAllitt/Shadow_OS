@@ -1,4 +1,4 @@
-"""Road to Monarch roadmap, class skills (Vanish / Insight / Fortify) and evolved-class bonuses."""
+"""Road to Monarch roadmap, class skills (Assassinate / Insight / Fortify) and evolved-class bonuses."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -78,9 +78,9 @@ def test_skill_info_scales_with_tier(app):
 
 
 def test_cooldown_and_already_active(app):
-    p = player(job_class='Assassin')
+    p = player(job_class='Mage')
     ok, msg = P.use_skill(p, NOW)
-    assert ok and 'VANISH I' in msg and p.skill_armed
+    assert ok and 'INSIGHT I' in msg and p.skill_armed
     assert P.skill_info(p, NOW)['armed']
     ok, msg = P.use_skill(p, NOW)
     assert not ok and 'already active' in msg
@@ -102,7 +102,7 @@ def test_using_a_skill_gives_no_league_points(app):
     assert league.weekly_points(p.id, league.week_start_for()) == 0
 
 
-# --- Vanish ---
+# --- Assassinate ---
 
 def _close_day(p, done):
     db.session.add(Quest(title='Daily', is_daily=True, is_completed=done, player=p))
@@ -111,20 +111,121 @@ def _close_day(p, done):
     return S.check_daily_reset(p)
 
 
-def test_vanish_forgives_a_missed_day_without_spending_freezes(app):
-    p = player(job_class='Shadow Assassin', current_streak=5, highest_streak=5, streak_freezes=1)
-    P.use_skill(p)
+OLD = (NOW - timedelta(days=2)).replace(tzinfo=None)
+
+
+def quest(p, title='Backlog', created_at=OLD, **kw):
+    q = Quest(title=title, rank=kw.pop('rank', 'C'), player=p, created_at=created_at, **kw)
+    db.session.add(q)
+    db.session.commit()
+    return q
+
+
+def test_assassinate_marks_only_old_open_non_daily_quests(app):
+    p = player(job_class='Assassin')
+    other = player('Other', job_class='Assassin')
+    cases = {
+        'daily': (quest(p, 'Daily', is_daily=True), "Dailies can't be marked"),
+        'penalty': (quest(p, 'Penalty', is_penalty=True), "Penalty quests can't be marked"),
+        'too new': (quest(p, 'Fresh', created_at=(NOW - timedelta(hours=23)).replace(tzinfo=None)), 'a day old'),
+        'done': (quest(p, 'Done', is_completed=True), 'open quests'),
+        'not yours': (quest(other, 'Theirs'), 'open quests'),
+    }
+    for name, (q, problem) in cases.items():
+        ok, msg = P.use_skill(p, NOW, target_id=q.id)
+        assert not ok and problem in msg, name
+    for bad in (None, '', 'abc', 99999):
+        assert not P.use_skill(p, NOW, target_id=bad)[0]
+    assert p.skill_ready_at is None  # nothing marked, so no recharge started
+
+    legacy = quest(p, 'Made before created_at existed')
+    legacy.created_at = None  # (a None on insert gets the column default)
+    db.session.commit()
+    target = quest(p, 'Taxes', priority=1)
+    assert [q.title for q in P.eligible_targets(p, NOW)] == ['Taxes', 'Made before created_at existed']
+
+    ok, msg = P.use_skill(p, NOW, target_id=target.id)
+    assert ok and "'Taxes' is marked" in msg and 'within 24h' in msg and 'x1.5' in msg
+    info = P.skill_info(p, NOW)
+    assert info['armed'] and not info['ready'] and info['target'] == {'id': target.id, 'title': 'Taxes', 'left': '1d 0h'}
+    assert not P.use_skill(p, NOW, target_id=legacy.id)[0]  # one mark at a time
+    assert P.skill_info(p, NOW + timedelta(hours=25))['target'] is None  # the mark faded
+
+
+def _complete(p, q):
+    xp, gold, coins, *_ = S.process_quest_completion(p, q)
+    db.session.commit()
+    return xp, coins
+
+
+def test_finishing_the_target_in_time_is_a_critical_hit(app):
+    p = player(job_class='Shadow Assassin', level=20, xp_required=S.calculate_xp_required(20))  # tier II: x1.7
+    week = league.week_start_for()
+    plain_xp, plain_coins = _complete(p, quest(p, 'Plain', rank='B'))   # B pays Coins too
+    plain_points = league.weekly_points(p.id, week)
+    target = quest(p, 'Target', rank='B')
+    assert P.use_skill(p, target_id=target.id)[0]   # marked now, so completing now is inside the window
+    xp, coins = _complete(p, target)
+    assert plain_xp > 0 and plain_coins > 0
+    assert (xp, coins) == (int(plain_xp * 1.7), int(plain_coins * 1.7))
+    assert p.crit_multiplier == 1.7 and p.skill_target_id is None and not getattr(p, 'chain_kill', False)
+    assert league.weekly_points(p.id, week) == 2 * plain_points  # the league counts base XP only
+
+
+def test_a_faded_mark_pays_nothing_extra(app):
+    p = player(job_class='Assassin')
+    plain_xp, _ = _complete(p, quest(p, 'Plain'))
+    target = quest(p, 'Target')
+    assert P.use_skill(p, NOW, target_id=target.id)[0]
+    assert P.assassination_crit(p, target, NOW + timedelta(hours=25)) is None
+    assert p.skill_target_id is None and p.skill_target_until is None
+    assert P.assassination_crit(p, quest(p, 'Other'), NOW) is None  # not the target
+
+
+def test_phantom_chain_kill_refunds_half_the_recharge(app):
+    p = player(job_class='Shadow Lord', level=50, specialization='Phantom')   # tier III: 5-day recharge
+    target = quest(p, 'Target')
+    assert P.use_skill(p, NOW, target_id=target.id)[0]
+    assert P._aware(p.skill_ready_at) == NOW + timedelta(days=5)
+    assert P.assassination_crit(p, target, NOW + timedelta(hours=3)) == 1.9
+    assert P._aware(p.skill_ready_at) == NOW + timedelta(days=2.5) and p.chain_kill
+    blade = player('Blade', job_class='Shadow Lord', level=50, specialization='Blade')
+    target = quest(blade, 'Target')
+    P.use_skill(blade, NOW, target_id=target.id)
+    P.assassination_crit(blade, target, NOW + timedelta(hours=3))
+    assert P._aware(blade.skill_ready_at) == NOW + timedelta(days=5)  # no refund without Phantom
+
+
+def test_assassinate_no_longer_forgives_missed_days(app):
+    p = player(job_class='Assassin', current_streak=5, highest_streak=5)
+    assert P.use_skill(p, NOW, target_id=quest(p).id)[0]
+    _, msgs = _close_day(p, done=False)
+    assert not any('VANISH' in m for m in msgs) and p.current_streak == 0
+    assert p.skill_target_id is not None  # the mark survives the daily reset
+
+
+def test_a_vanish_used_before_the_change_still_covers_one_reset(app):
+    p = player(job_class='Shadow Assassin', current_streak=5, highest_streak=5, streak_freezes=1,
+               skill_armed=True)
+    assert P.skill_info(p, NOW)['armed'] and P.skill_info(p, NOW)['target'] is None
     _, msgs = _close_day(p, done=False)
     assert any('VANISH' in m for m in msgs)
-    assert (p.current_streak, p.streak_freezes, p.consecutive_missed_days, p.penalties_count) == (5, 1, 0, 0)
-    assert not p.has_debuff and not p.skill_armed
+    assert (p.current_streak, p.streak_freezes, p.consecutive_missed_days) == (5, 1, 0) and not p.skill_armed
 
 
-def test_vanish_is_spent_even_on_a_completed_day(app):
-    p = player(job_class='Assassin', current_streak=2, highest_streak=2)
-    P.use_skill(p)
-    _close_day(p, done=True)
-    assert p.current_streak == 3 and not p.skill_armed
+def test_mark_and_kill_through_the_dashboard(auth_client, app, csrf_token):
+    p = me(); p.job_class = 'Assassin'; db.session.commit()
+    page = auth_client.get('/').data.decode()
+    assert 'No targets yet' in page
+    q = quest(me(), 'File the taxes')
+    page = auth_client.get('/').data.decode()
+    assert 'MARK TARGET' in page and 'File the taxes' in page
+    page = auth_client.post('/skill/use', data={'csrf_token': csrf_token, 'target_id': q.id},
+                            follow_redirects=True).data.decode()
+    assert "is marked" in page and 'TARGET: File the taxes' in page and 'Marked target' in page
+    page = auth_client.post(f'/complete/{q.id}', data={'csrf_token': csrf_token},
+                            follow_redirects=True).data.decode()
+    assert 'CRITICAL HIT x1.5' in page and me().skill_target_id is None
 
 
 # --- Insight ---
@@ -226,7 +327,7 @@ def test_milestones_before_class(app):
 def test_milestones_follow_class_line(app):
     stones = P.milestones(player(level=25, job_class='Shadow Assassin'))
     lv20 = next(m for m in stones if m['level'] == 20)
-    assert [r['title'] for r in lv20['rewards']][:2] == ['Evolution: Shadow Assassin', 'Skill: Vanish II']
+    assert [r['title'] for r in lv20['rewards']][:2] == ['Evolution: Shadow Assassin', 'Skill: Assassinate II']
     lv100 = next(m for m in stones if m['level'] == 100)
     assert lv100['rewards'][0]['title'] == 'Evolution: Monarch of Shadows'
 
@@ -279,7 +380,7 @@ def test_guide_covers_endgame_systems(auth_client, app):
     for text in ('CLASS & SKILLS', 'a trial reveals your class', 'GATES & LOOT', 'HUNTER RANK', 'Rank Assessment',
                  'Shadow ranks (Lv 25)', 'ASCENSION', 'Road to Monarch</a>', 'Red Gates (Lv 30)'):
         assert text in page, text
-    assert 'Vanish</strong>' not in page  # class details stay hidden before the Job Change
+    assert 'Assassinate</strong>' not in page  # class details stay hidden before the Job Change
     p = me(); p.job_class = 'Mage'; db.session.commit()
     page = auth_client.get('/').data.decode()
-    assert 'Vanish</strong>' in page and 'Second Awakening (Lv 50)' in page
+    assert 'Assassinate</strong>' in page and 'Second Awakening (Lv 50)' in page

@@ -144,8 +144,25 @@
                     <div class="skill-card{{ ' skill-armed' if skill.armed else ' skill-ready' if skill.ready }}" title="{{ skill.effect }}">
                         <div class="skill-name">{{ icon(skill.icon) }} {{ skill.full_name | upper }}</div>
                         <p class="skill-effect">{{ skill.effect }}</p>
-                        {% if skill.armed %}
+                        {% if skill.armed and skill.target %}
+                        <div class="skill-state skill-target">{{ icon('crosshair') }} TARGET: {{ skill.target.title }}</div>
+                        <div class="skill-state skill-cooldown">{{ skill.target.left }} left</div>
+                        {% elif skill.armed %}
                         <div class="skill-state">ACTIVE</div>
+                        {% elif skill.ready and skill.line == 'Assassin' %}
+                        {% if skill_targets %}
+                        <form method="POST" action="{{ url_for('main.use_class_skill') }}" class="skill-target-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <select name="target_id" class="skill-target-select" aria-label="Quest to mark" required>
+                                {% for q in skill_targets %}
+                                <option value="{{ q.id }}">[{{ q.rank }}] {{ q.title[:40] }}</option>
+                                {% endfor %}
+                            </select>
+                            <button type="submit" class="btn-skill">MARK TARGET</button>
+                        </form>
+                        {% else %}
+                        <div class="skill-state skill-cooldown">No targets yet: open quests (not dailies) at least a day old.</div>
+                        {% endif %}
                         {% elif skill.ready %}
                         <form method="POST" action="{{ url_for('main.use_class_skill') }}">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -424,6 +441,9 @@
                                 quest.rank }}</span>
                             <span class="quest-title {{ 'completed' if quest.is_completed }} quest-title-text">{{
                                 quest.title }}</span>
+                            {% if skill and skill.target and skill.target.id == quest.id %}
+                            <span class="quest-marked" title="Assassinate target: {{ skill.target.left }} left">{{ icon('crosshair', label='Marked target') }} {{ skill.target.left }}</span>
+                            {% endif %}
                             {% if quest.is_measured %}
                             <span class="quest-metric" title="Measured quest">{{ icon('ruler') }} {{ fmt(metric_totals.get(quest.id, 0)) }}/{{ fmt(quest.metric_target) }} {{ quest.metric_unit }}</span>
                             {% endif %}

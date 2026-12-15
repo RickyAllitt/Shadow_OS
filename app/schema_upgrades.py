@@ -263,7 +263,7 @@ def _run_schema_upgrades():
     # Per-player timezone and reminder time
     _add_column('player', 'timezone', "VARCHAR(50) DEFAULT 'Europe/Madrid'")
     _add_column('player', 'reminder_time', "VARCHAR(5) DEFAULT '18:00'")
-    # Class skills (Vanish / Insight / Fortify)
+    # Class skills (Assassinate / Insight / Fortify)
     _add_column('player', 'skill_ready_at', 'DATETIME')
     _add_column('player', 'skill_armed', 'BOOLEAN DEFAULT FALSE')
     # Gates, loot, Shadow Army grades, Second Awakening, Ascension
@@ -283,6 +283,10 @@ def _run_schema_upgrades():
     _add_column('player', 'focus_rest_ends_at', 'DATETIME')
     _add_column('player', 'focus_next_round', 'INTEGER')
     _add_column('player', 'focus_nudges', 'INTEGER DEFAULT 0')
+    # Assassinate (the Assassin skill): a marked target quest, which must be a day old
+    _add_column('quest', 'created_at', 'DATETIME')
+    _add_column('player', 'skill_target_id', 'INTEGER')
+    _add_column('player', 'skill_target_until', 'DATETIME')
     _normalize_conditions()
     for table in PLAYER_ID_INDEXES:
         _ensure_player_id_index(table)

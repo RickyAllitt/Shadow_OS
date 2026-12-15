@@ -118,7 +118,9 @@ class Player(UserMixin, db.Model):
 
     # --- CLASS SKILL (see app/progression.py) ---
     skill_ready_at = db.Column(db.DateTime, nullable=True)  # cooldown end (UTC); None = ready
-    skill_armed = db.Column(db.Boolean, default=False)      # Vanish / Insight / Fortify shield waiting to trigger
+    skill_armed = db.Column(db.Boolean, default=False)      # Insight / Fortify shield waiting to trigger
+    skill_target_id = db.Column(db.Integer, nullable=True)  # Assassinate: the marked quest...
+    skill_target_until = db.Column(db.DateTime, nullable=True)  # ...and when the mark fades (naive UTC)
     specialization = db.Column(db.String(20), nullable=True) # Second Awakening branch (Lv 50), e.g. 'Blade'
     ascensions = db.Column(db.Integer, default=0)            # prestige: times reset from Lv 100 to Lv 1
 
@@ -153,6 +155,8 @@ class Quest(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     title = db.Column(db.String(100), nullable=False)
     description = db.Column(db.Text, nullable=True) # Optional detailed description
+    created_at = db.Column(db.DateTime, nullable=True,  # None on quests made before this column existed
+                           default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     rank = db.Column(db.String(10), default="E") 
     player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True) 
     

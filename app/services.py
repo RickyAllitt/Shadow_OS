@@ -617,6 +617,13 @@ def process_quest_completion(player, quest):
     if class_xp_bonus(player):
         xp_gain = int(xp_gain * (1 + class_xp_bonus(player)))
 
+    # Assassinate: the marked target pays a critical hit (league points stay on base XP, below)
+    from app.progression import assassination_crit
+    crit = assassination_crit(player, quest)
+    player.crit_multiplier = crit  # transient, for the completion message
+    if crit:
+        xp_gain, coin_gain = int(xp_gain * crit), int(coin_gain * crit)
+
     add_xp(player, xp_gain)
     quest.xp_reward = xp_gain  # what this completion actually paid, shown in the Mission Log
     player.gold += base_gold
@@ -900,8 +907,8 @@ def check_daily_reset(player):
             from app.league import record
             record(player, 'daily_result', success=success, when=player.last_daily_reset)
         
-        from app.progression import consume_armed
-        vanished = consume_armed(player, 'Assassin')  # Vanish covers only the day being closed
+        from app.progression import consume_armed, consume_legacy_vanish
+        vanished = consume_legacy_vanish(player)  # a Vanish used before Assassinate covers this one reset
         if rest_skip:
             # The rest day pauses the missed-day chain: it adds nothing, but doesn't wipe an earlier miss either
             if player.consecutive_missed_days:

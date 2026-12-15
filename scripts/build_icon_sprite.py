@@ -14,7 +14,7 @@ from pathlib import Path
 ICONS = [
     # status & social
     'skull', 'crown', 'trophy', 'medal', 'flame', 'snowflake', 'landmark', 'swords', 'sword', 'shield',
-    'wand-sparkles', 'ghost', 'gift', 'lock', 'star', 'coins',
+    'wand-sparkles', 'ghost', 'crosshair', 'gift', 'lock', 'star', 'coins',
     # quests & time
     'zap', 'pencil', 'x', 'check', 'calendar', 'hourglass', 'ruler', 'alarm-clock', 'brain',
     # condition & equipment

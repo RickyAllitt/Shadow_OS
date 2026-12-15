@@ -68,6 +68,38 @@
     color: var(--color-text-muted);
 }
 
+/* Assassinate: pick a target, then the marked quest shows a crosshair */
+.skill-target-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.skill-target-select {
+    width: 100%;
+    min-width: 0;
+    padding: 5px 6px;
+    font-size: 0.75rem;
+    color: #ddd;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid #444;
+    border-radius: 3px;
+}
+
+.skill-state.skill-target {
+    overflow-wrap: anywhere;
+    margin-bottom: 2px;
+}
+
+.quest-marked {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 0.7rem;
+    color: var(--color-gold);
+    white-space: nowrap;
+}
+
 /* --- dashboard road panel --- */
 .road-link {
     font-size: 0.72rem;

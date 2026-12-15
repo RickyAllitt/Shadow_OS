@@ -8,8 +8,8 @@ Roadmap
 Class skills
     Each class line has one active skill, unlocked with the class at Level 10. Every evolution
     (Lv 20/40/60/80/100) raises the skill's tier: a stronger effect and a shorter cooldown.
-      Assassin  VANISH   Today becomes a rest day: missed dailies don't break the streak or count
-                         towards penalties (applies at the next daily reset).
+      Assassin  ASSASSINATE  Mark one open quest (not a daily, at least a day old): finish it before
+                         the mark fades for a critical hit (extra XP and Coins).
       Mage      INSIGHT  The next focus session earns bonus XP (first 60 minutes).
       Tank      FORTIFY  Pays off part of your XP debt now; with no debt, raises a shield that
                          absorbs the next failed penalty (no debt, no Hardcore level loss).
@@ -71,10 +71,18 @@ def fortify_share(tier):
     return min(1.0, 0.5 + 0.1 * (tier - 1))       # 50% -> 100% of the debt
 
 
+def assassinate_multiplier(tier):
+    return round(1.5 + 0.2 * (tier - 1), 2)       # x1.5 -> x2.5 XP and Coins
+
+
+ASSASSINATE_HOURS = {1: 24, 2: 27, 3: 30, 4: 33, 5: 36, 6: 48}   # how long a mark lasts
+TARGET_MIN_AGE = timedelta(hours=24)   # no making an easy quest just to mark it
+
+
 # Second Awakening (Lv 50): each line picks one of two specialisations
 SPECIALIZATIONS = {
     'Assassin': {'Blade': "Your passive Coin bonus doubles to +20%.",
-                 'Phantom': "Vanish recharges 2 days faster."},
+                 'Phantom': "Chain kill: a target finished in time refunds half of Assassinate's recharge."},
     'Mage': {'Sage': "Insight covers focus sessions of up to 120 minutes.",
              'Elementalist': "Your passive XP bonus rises to +15%."},
     'Tank': {'Bulwark': "Fortify pays off debt AND raises the shield in a single use.",
@@ -87,7 +95,7 @@ def insight_minutes(spec=None):
 
 
 def cooldown_days(tier, spec=None):
-    return max(1, COOLDOWN_DAYS[tier] - (2 if spec == 'Phantom' else 0))
+    return COOLDOWN_DAYS[tier]
 
 
 def class_coin_bonus(player):
@@ -117,9 +125,10 @@ def _fortify_text(t, spec=None):
 
 
 CLASS_SKILLS = {
-    'Assassin': {'name': 'Vanish', 'icon': 'ghost',
-                 'effect': lambda t, spec=None: "Declare today a rest day: if you miss your dailies, your streak "
-                                                "and penalty progress are untouched."},
+    'Assassin': {'name': 'Assassinate', 'icon': 'crosshair',
+                 'effect': lambda t, spec=None: f"Mark a quest you've been putting off. Finish it within "
+                                                f"{ASSASSINATE_HOURS[t]}h for a critical hit: "
+                                                f"x{assassinate_multiplier(t):g} XP and Coins."},
     'Mage': {'name': 'Insight', 'icon': 'brain',
              'effect': lambda t, spec=None: f"Your next focus session earns x{insight_multiplier(t):g} XP "
                                             f"(first {insight_minutes(spec)} minutes)."},
@@ -147,13 +156,88 @@ def skill_info(player, now=None):
     spec = CLASS_SKILLS[line]
     ready_at = _aware(player.skill_ready_at)
     ready = ready_at is None or now >= ready_at
+    armed = bool(player.skill_armed)
+    target = None
+    if line == 'Assassin':
+        quest = active_target(player, now)
+        armed = armed or quest is not None   # skill_armed alone = a Vanish used before Assassinate
+        if quest is not None:
+            target = {'id': quest.id, 'title': quest.title,
+                      'left': format_wait(_aware(player.skill_target_until) - now)}
     return {
         'line': line, 'tier': tier, 'name': spec['name'], 'full_name': f"{spec['name']} {ROMAN[tier]}",
         'icon': spec['icon'], 'effect': spec['effect'](tier, player.specialization),
         'cooldown_days': cooldown_days(tier, player.specialization), 'specialization': player.specialization,
-        'armed': bool(player.skill_armed), 'ready': ready and not player.skill_armed,
+        'armed': armed, 'ready': ready and not armed, 'target': target,
         'ready_in': None if ready else format_wait(ready_at - now),
     }
+
+
+# ---------------------------------------------------------------- Assassinate
+
+def active_target(player, now=None):
+    """The quest the Assassin has marked, while the mark lasts and the quest is still open; else None."""
+    from app.models import Quest
+    until = _aware(player.skill_target_until)
+    if not player.skill_target_id or until is None or (now or datetime.now(timezone.utc)) >= until:
+        return None
+    quest = db.session.get(Quest, player.skill_target_id)
+    if quest is None or quest.player_id != player.id or quest.is_completed:
+        return None
+    return quest
+
+
+def target_problem(player, quest, now=None):
+    """Why this quest can't be marked, or None if it can."""
+    if quest is None or quest.player_id != player.id or quest.is_completed:
+        return "Pick one of your open quests."
+    if quest.is_daily:
+        return "Dailies can't be marked: you do those anyway."
+    if quest.is_penalty:
+        return "Penalty quests can't be marked."
+    created = _aware(quest.created_at)
+    if created is not None and (now or datetime.now(timezone.utc)) - created < TARGET_MIN_AGE:
+        return "Only quests at least a day old can be marked."
+    return None
+
+
+def eligible_targets(player, now=None):
+    """Open quests the Assassin could mark, most urgent first."""
+    from app.models import Quest
+    quests = Quest.query.filter(Quest.player_id == player.id, Quest.is_completed.is_(False),
+                                Quest.is_daily.is_(False), Quest.is_penalty.is_(False)).all()
+    ok = [q for q in quests if target_problem(player, q, now) is None]
+    return sorted(ok, key=lambda q: (q.priority or 4, q.due_date is None, q.due_date or datetime.max, q.id))
+
+
+def assassination_crit(player, quest, now=None):
+    """
+    Called when a quest is completed: if it is the marked target and the mark hasn't faded, returns the
+    XP and Coins multiplier (and clears the mark; Phantom gets half the recharge back). Else None.
+    """
+    if base_class(player.job_class) != 'Assassin' or player.skill_target_id != quest.id:
+        return None
+    now = now or datetime.now(timezone.utc)
+    until = _aware(player.skill_target_until)
+    player.skill_target_id = player.skill_target_until = None
+    if until is None or now >= until:
+        return None
+    tier = class_tier(player.job_class)
+    if player.specialization == 'Phantom':
+        ready_at = _aware(player.skill_ready_at)
+        if ready_at and ready_at > now:
+            refund = timedelta(days=cooldown_days(tier, 'Phantom') / 2)
+            player.skill_ready_at = max(now, ready_at - refund)
+            player.chain_kill = True  # transient, for the completion message
+    return assassinate_multiplier(tier)
+
+
+def consume_legacy_vanish(player):
+    """A Vanish switched on before Assassinate replaced it still covers that day's reset, once."""
+    if base_class(player.job_class) == 'Assassin' and player.skill_armed:
+        player.skill_armed = False
+        return True
+    return False
 
 
 def format_wait(delta):
@@ -162,8 +246,8 @@ def format_wait(delta):
     return f"{days}d {hours}h" if days else f"{hours}h"
 
 
-def use_skill(player, now=None):
-    """Activate the class skill. Returns (ok, message)."""
+def use_skill(player, now=None, target_id=None):
+    """Activate the class skill (Assassinate needs the quest to mark). Returns (ok, message)."""
     info = skill_info(player, now)
     if not info:
         return False, "Your class skill unlocks with the Job Change at Level 10."
@@ -175,9 +259,19 @@ def use_skill(player, now=None):
     now = now or datetime.now(timezone.utc)
     line, tier = info['line'], info['tier']
     if line == 'Assassin':
-        player.skill_armed = True
-        msg = (f"{info['full_name'].upper()}: today is a rest day. If your dailies stay unfinished, "
-               "the System will look the other way at the next reset.")
+        from app.models import Quest
+        try:
+            quest = db.session.get(Quest, int(target_id)) if target_id not in (None, '') else None
+        except (TypeError, ValueError):
+            quest = None
+        problem = target_problem(player, quest, now)
+        if problem:
+            return False, problem
+        hours = ASSASSINATE_HOURS[tier]
+        player.skill_target_id = quest.id
+        player.skill_target_until = (now + timedelta(hours=hours)).replace(tzinfo=None)
+        msg = (f"{info['full_name'].upper()}: '{quest.title}' is marked. Finish it within {hours}h "
+               f"for a critical hit: x{assassinate_multiplier(tier):g} XP and Coins.")
     elif line == 'Mage':
         player.skill_armed = True
         msg = (f"{info['full_name'].upper()}: your next focus session earns x{insight_multiplier(tier):g} XP "
@@ -289,7 +383,7 @@ def milestones(player):
         add(10, 'wand-sparkles', "Job Change Trial",
             "Five trials decide your class: Assassin, Mage or Tank, each with a passive bonus.")
         add(10, 'zap', "Class skill unlocked",
-            "Vanish (rest day), Insight (bonus focus XP) or Fortify (debt relief and penalty shield).")
+            "Assassinate (critical hit on a marked quest), Insight (bonus focus XP) or Fortify (debt relief and penalty shield).")
         for tier, level in enumerate((20, 40, 60, 80, 100), start=2):
             add(level, 'sparkles', f"Class Evolution {ROMAN[tier]}",
                 f"A new class name and skill tier {ROMAN[tier]}: stronger effect, {COOLDOWN_DAYS[tier]}-day cooldown.")

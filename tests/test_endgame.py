@@ -405,7 +405,7 @@ def test_specialization_effects(app):
     assert P.class_xp_bonus(_awakened('Mage', 'Elementalist')) == 0.15
     assert P.penalty_grace_days(_awakened('Tank', 'Warden')) == 2
     phantom = P.skill_info(_awakened('Assassin', 'Phantom'))
-    assert phantom['cooldown_days'] == 3   # tier III (5 days) - 2
+    assert phantom['cooldown_days'] == 5   # Phantom refunds on a kill instead of shortening the recharge
     sage = _awakened('Mage', 'Sage')
     sage.skill_armed = True
     assert P.insight_bonus_xp(sage, 120, 10, 1.0) == int(120 * 10 * 0.7)

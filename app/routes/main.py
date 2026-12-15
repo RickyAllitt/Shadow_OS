@@ -125,6 +125,7 @@ def dashboard():
     if arise_id:
         arise_quest = next((q for q in arise_candidates if q.id == arise_id), None)
 
+    skill = progression.skill_info(player)
     return render_template('dashboard.html', player=player, stats=total_stats,
                            dailies=dailies, scheduled=scheduled, backlog=backlog,
                            arise_candidates=arise_candidates, arise_quest=arise_quest,
@@ -137,7 +138,9 @@ def dashboard():
                            fmt=kpi.format_amount,
                            rank_slots=league.rank_slots_left(player),
                            rank_caps=league.WEEKLY_RANK_CAPS,
-                           skill=progression.skill_info(player),
+                           skill=skill,
+                           skill_targets=(progression.eligible_targets(player)
+                                          if skill and skill['line'] == 'Assassin' and skill['ready'] else []),
                            rest=rest_day.status(player),
                            road=progression.next_milestone(player),
                            gate_cards=[(g, gate_engine.progress(g)) for g in gate_engine.visible_gates(player)],
@@ -268,6 +271,9 @@ def complete_quest(id):
     
     # Feedback: only list what was actually gained
     parts = [f"COMPLETE: {quest.title}"]
+    if getattr(player, 'crit_multiplier', None):
+        parts.append(f"CRITICAL HIT x{player.crit_multiplier:g}"
+                     + (" · CHAIN KILL: half the recharge refunded" if getattr(player, 'chain_kill', False) else ""))
     if metric_note:
         parts.append(metric_note)
     if quest.rank == 'S' and not quest.is_daily and not quest.is_penalty:
@@ -925,7 +931,7 @@ def equip_title_route(title_id):
 @login_required
 def use_class_skill():
     from app.progression import use_skill
-    ok, msg = use_skill(current_user)
+    ok, msg = use_skill(current_user, target_id=request.form.get('target_id'))
     flash(msg, "system_popup" if ok else "error")
     return _back()
 
