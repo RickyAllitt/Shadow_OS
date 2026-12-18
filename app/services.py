@@ -1505,7 +1505,13 @@ def vacation_status(player, now=None):
     tz = player_tz(player)
     last, back = vacation_days(player, player.vacation_end_date)
     today = get_latest_daily_reset_time((now or datetime.now(timezone.utc)).astimezone(tz), tz).date()
-    return {'last': fmt_day(last), 'back': fmt_day(back), 'days_left': max(0, (last - today).days + 1)}
+    days_left = max(0, (last - today).days + 1)
+    total = days_left
+    if player.vacation_start_date:
+        first = get_latest_daily_reset_time(_utc(player.vacation_start_date).astimezone(tz), tz).date()
+        total = max(days_left, (last - first).days + 1)
+    return {'last': fmt_day(last), 'back': fmt_day(back), 'days_left': days_left, 'total': total,
+            'day': total - days_left + 1, 'pct': round(100 * (total - days_left + 1) / total) if total else 100}
 
 
 def vacation_choices(player, now=None):

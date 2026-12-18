@@ -107,7 +107,7 @@ def test_vacation_routes(auth_client, app, csrf_token):
     assert b'id="vacationLastDay"' in page and b'data-last-days="[' in page
     page = auth_client.post('/vacation/start', data={'days': '7', 'csrf_token': csrf_token}, follow_redirects=True).data
     assert b'VACATION ACTIVATED' in page and me().is_on_vacation
-    assert b'days left' in page and b'back on <strong>' in page
+    assert b'DAYS LEFT' in page and b'BACK ON' in page and b'RESUME EARLY' in page
     auth_client.post('/vacation/end', data={'csrf_token': csrf_token})
     assert not me().is_on_vacation
     page = auth_client.post('/vacation/start', data={'days': '3', 'csrf_token': csrf_token}, follow_redirects=True).data

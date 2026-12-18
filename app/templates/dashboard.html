@@ -789,23 +789,29 @@
 {% if player.is_on_vacation %}
 <div class="vacation-overlay vacation-frame">
 </div>
-<div class="vacation-banner vacation-banner">
-    SYSTEM FROZEN
-</div>
-
-<div class="vacation-controls vacation-controls-bar">
-    <form action="{{ url_for('main.end_vacation_route') }}" method="POST">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="btn-action btn-vacation-end">
-            RESUME OPERATIONS
-        </button>
-    </form>
+<div class="vacation-hud" role="status">
+    <div class="vh-head">{{ icon('snowflake') }} SYSTEM FROZEN</div>
     {% if vacation %}
-    <p class="vacation-status">
-        {% if vacation.days_left <= 1 %}Last day off today{% else %}{{ vacation.days_left }} days left{% endif %}
-        · back on <strong>{{ vacation.back }}</strong>
-    </p>
+    <div class="vh-count">
+        {% if vacation.days_left <= 1 %}
+        <span class="vh-num">LAST DAY</span>
+        {% else %}
+        <span class="vh-num">{{ vacation.days_left }}</span><span class="vh-unit">DAYS LEFT</span>
+        {% endif %}
+    </div>
+    <div class="vh-bar" aria-label="Day {{ vacation.day }} of {{ vacation.total }}">
+        <div class="vh-fill js-fill" data-width="{{ vacation.pct }}"></div>
+    </div>
+    <div class="vh-dates">
+        <div><small>LAST DAY OFF</small><strong>{{ vacation.last }}</strong></div>
+        <div><small>BACK ON</small><strong>{{ vacation.back }}</strong></div>
+    </div>
     {% endif %}
+    <form action="{{ url_for('main.end_vacation_route') }}" method="POST"
+        onsubmit="return confirm('End your vacation now? You can\'t start another one this month.')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="vh-resume">RESUME EARLY</button>
+    </form>
 </div>
 {% endif %}
 

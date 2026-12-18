@@ -93,9 +93,12 @@ def test_vacation_ends_at_a_daily_reset_and_reports_its_dates(app):
     assert len(choices) == 30 and choices[0] == 'Fri 18 Dec' and choices[6] == 'Thu 24 Dec'
 
     p.is_on_vacation, p.vacation_end_date = True, end.replace(tzinfo=None)
-    assert S.vacation_status(p, now) == {'last': 'Thu 24 Dec', 'back': 'Fri 25 Dec', 'days_left': 7}
+    p.vacation_start_date = now.replace(tzinfo=None)
+    assert S.vacation_status(p, now) == {'last': 'Thu 24 Dec', 'back': 'Fri 25 Dec', 'days_left': 7,
+                                         'total': 7, 'day': 1, 'pct': 14}
     on_last_day = tz.localize(datetime(2026, 12, 24, 23, 0)).astimezone(timezone.utc)
-    assert S.vacation_status(p, on_last_day)['days_left'] == 1
+    last_day = S.vacation_status(p, on_last_day)
+    assert last_day['days_left'] == 1 and last_day['day'] == 7 and last_day['pct'] == 100
 
 
 # --- penalty ladder ---
