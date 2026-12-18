@@ -254,6 +254,10 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        // Popups written inside the page content move to <body>: the debuff flicker puts a filter
+        // on .system-container, which would pin position:fixed popups to the whole (long) page
+        // instead of the screen, so on phones they opened far down the page.
+        document.querySelectorAll('.system-container .modal-overlay').forEach(m => document.body.appendChild(m));
         watchModals();
         routeFlashes();
         // Timezone picker: options come from the browser (Intl), no server payload

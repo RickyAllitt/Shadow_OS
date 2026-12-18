@@ -126,7 +126,10 @@ def dashboard():
         arise_quest = next((q for q in arise_candidates if q.id == arise_id), None)
 
     skill = progression.skill_info(player)
+    from app.services import vacation_status, vacation_choices
     return render_template('dashboard.html', player=player, stats=total_stats,
+                           vacation=vacation_status(player),
+                           vacation_choices=[] if player.is_on_vacation else vacation_choices(player),
                            dailies=dailies, scheduled=scheduled, backlog=backlog,
                            arise_candidates=arise_candidates, arise_quest=arise_quest,
                            all_titles=Title.query.order_by(Title.id).all(),

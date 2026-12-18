@@ -1467,14 +1467,51 @@ def start_vacation(player, days):
         if player.last_vacation_date.month == now.month and player.last_vacation_date.year == now.year:
             return False, "MONTHLY LIMIT EXCEEDED: You have already used your vacation for this month."
             
+    end = vacation_end_for(player, days, now)
     player.is_on_vacation = True
     player.vacation_start_date = now
-    player.vacation_end_date = now + timedelta(days=days)
+    player.vacation_end_date = end
     player.last_vacation_date = now
     player.vacation_count += 1
-    
+
     db.session.commit()
-    return True, f"VACATION ACTIVATED: System frozen for {days} days."
+    last, back = vacation_days(player, end)
+    return True, f"VACATION ACTIVATED: System frozen. Last day off {fmt_day(last)}, back on {fmt_day(back)}."
+
+
+def vacation_end_for(player, days, now=None):
+    """A vacation of `days` covers today plus `days - 1` more game days: it ends at the daily reset
+    (01:00 local) that starts day `days + 1`, so the player comes back to a fresh day."""
+    tz = player_tz(player)
+    target = ((now or datetime.now(timezone.utc)) + timedelta(days=days)).astimezone(tz)
+    return get_latest_daily_reset_time(target, tz).astimezone(timezone.utc)
+
+
+def vacation_days(player, end):
+    """(last game day off, first game day back) for a vacation ending at `end`."""
+    tz = player_tz(player)
+    last = get_latest_daily_reset_time(_utc(end) - timedelta(seconds=1), tz).date()
+    return last, last + timedelta(days=1)
+
+
+def fmt_day(d):
+    return f"{d:%a} {d.day} {d:%b}"
+
+
+def vacation_status(player, now=None):
+    """What the frozen screen shows: last day off, day back and whole days left (today included)."""
+    if not (player.is_on_vacation and player.vacation_end_date):
+        return None
+    tz = player_tz(player)
+    last, back = vacation_days(player, player.vacation_end_date)
+    today = get_latest_daily_reset_time((now or datetime.now(timezone.utc)).astimezone(tz), tz).date()
+    return {'last': fmt_day(last), 'back': fmt_day(back), 'days_left': max(0, (last - today).days + 1)}
+
+
+def vacation_choices(player, now=None):
+    """Picker labels: the last day off for each length from 1 to 30 days."""
+    now = now or datetime.now(timezone.utc)
+    return [fmt_day(vacation_days(player, vacation_end_for(player, d, now))[0]) for d in range(1, 31)]
 
 def end_vacation(player):
     """
@@ -1513,6 +1550,11 @@ def end_vacation(player):
     player.is_on_vacation = False
     player.vacation_start_date = None
     player.vacation_end_date = None
+    # Come back to a fresh day: the days away are not replayed as missed days at the next visit
+    player.last_daily_reset = now
+    for quest in Quest.query.filter_by(player_id=player.id, is_daily=True).all():
+        quest.is_completed = False
+        quest.progress = 0
     db.session.commit()
     return True, msg
 

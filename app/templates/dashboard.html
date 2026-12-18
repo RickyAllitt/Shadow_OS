@@ -726,22 +726,23 @@
             <div class="u-mb-30 vacation-box">
                 <div class="u-flex u-justify-between u-align-center u-mb-10">
                     <span class="u-color-white u-font-bold">DURATION</span>
-                    <span id="dayDisplay" class="u-color-cyan u-font-size-2rem u-font-bold">7</span>
+                    <span id="dayDisplay" class="u-color-cyan u-font-size-2rem u-font-bold">7 DAYS</span>
                 </div>
 
                 <input class="vacation-slider" type="range" name="days" id="vacationDays" min="1" max="30" value="7"
-
-                    oninput="document.getElementById('dayDisplay').innerText = this.value + ' DAYS'">
+                    data-last-days="{{ vacation_choices | tojson | forceescape }}">
 
                 <div class="u-flex u-justify-between u-mt-5 u-font-small u-color-muted">
                     <span>1 Day</span>
                     <span>30 Days</span>
                 </div>
+                <p class="vacation-last-day" id="vacationLastDay">Last day off: <strong>{{ vacation_choices[6] if vacation_choices }}</strong></p>
             </div>
 
             <div class="u-mb-20 vacation-note">
-                <strong class="u-color-white">Warning:</strong>
-                System pause will prevent daily stat decay, but streak bonuses may be reset if duration exceeds 7 days.
+                <strong class="u-color-white">While frozen:</strong>
+                Today counts as day 1. Dailies, penalties and your streak are paused until the day you're back.
+                Each full week away costs 1 point from every stat (high VIT softens it). One vacation per month.
             </div>
 
             <div class="u-flex u-gap-10">
@@ -758,7 +759,19 @@
 {% include 'components/add_quest_modal.html' %}
 
 <script>
-
+    (function () {
+        const slider = document.getElementById('vacationDays');
+        if (!slider) return;
+        const lastDays = JSON.parse(slider.dataset.lastDays || '[]');
+        const show = () => {
+            const n = parseInt(slider.value);
+            document.getElementById('dayDisplay').textContent = n + (n === 1 ? ' DAY' : ' DAYS');
+            const out = document.querySelector('#vacationLastDay strong');
+            if (out && lastDays[n - 1]) out.textContent = lastDays[n - 1];
+        };
+        slider.addEventListener('input', show);
+        show();
+    })();
 
     document.addEventListener("DOMContentLoaded", function () {
         // Progress Bars
@@ -787,6 +800,12 @@
             RESUME OPERATIONS
         </button>
     </form>
+    {% if vacation %}
+    <p class="vacation-status">
+        {% if vacation.days_left <= 1 %}Last day off today{% else %}{{ vacation.days_left }} days left{% endif %}
+        · back on <strong>{{ vacation.back }}</strong>
+    </p>
+    {% endif %}
 </div>
 {% endif %}
 

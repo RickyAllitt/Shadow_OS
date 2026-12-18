@@ -1332,3 +1332,24 @@
         margin-top: 8px;
     }
 }
+
+.vacation-last-day.vacation-last-day {
+    margin: 12px 0 0;
+    text-align: center;
+    color: #ccc;
+}
+
+.vacation-last-day strong {
+    color: #00bcd4;
+}
+
+.vacation-status.vacation-status {
+    margin: 8px 0 0;
+    padding: 6px 12px;
+    background: rgba(0, 20, 30, 0.9);
+    border: 1px solid #00bcd4;
+    color: #e0f7fa;
+    font-size: 0.85rem;
+    text-align: center;
+    white-space: nowrap;
+}

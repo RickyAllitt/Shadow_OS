@@ -30,7 +30,9 @@ def test_start_vacation_once_per_month(app):
     p = player()
     ok, msg = S.start_vacation(p, 5)
     assert ok and p.is_on_vacation and p.vacation_count == 1
-    assert p.vacation_end_date - p.vacation_start_date == timedelta(days=5)
+    length = S._utc(p.vacation_end_date) - S._utc(p.vacation_start_date)
+    assert timedelta(days=4) < length <= timedelta(days=5)  # today counts: ends at a daily reset
+    assert 'Last day off' in msg and 'back on' in msg
     ok, msg = S.start_vacation(p, 5)
     assert not ok and 'MONTHLY LIMIT' in msg
 
@@ -60,6 +62,40 @@ def test_daily_reset_paused_then_resumes_after_vacation(app):
     p.vacation_end_date = utc(hours=-1)
     occurred, msgs = S.check_daily_reset(p)
     assert occurred and 'VACATION ENDED' in msgs[0] and not p.is_on_vacation
+
+
+def test_coming_back_from_vacation_is_a_fresh_day_not_missed_days(app):
+    p = player(current_streak=5, last_daily_reset=utc(days=-8), is_on_vacation=True,
+               vacation_start_date=utc(days=-8), vacation_end_date=utc(hours=-1))
+    daily = Quest(player_id=p.id, title='Read', is_daily=True, is_completed=True, progress=3)
+    db.session.add(daily)
+    db.session.commit()
+    S.check_daily_reset(p)            # ends the vacation
+    assert S.check_daily_reset(p) == (False, [])  # the next visit replays nothing
+    assert p.current_streak == 5 and not p.has_debuff and not p.in_penalty_zone
+    assert not daily.is_completed and daily.progress == 0
+
+
+def test_vacation_ends_at_a_daily_reset_and_reports_its_dates(app):
+    import pytz
+    p = player(timezone='Europe/Madrid')
+    tz = pytz.timezone('Europe/Madrid')
+    # Friday 18 Dec 2026, 20:00 in Madrid, for 7 days: today plus 6 more
+    now = tz.localize(datetime(2026, 12, 18, 20, 0)).astimezone(timezone.utc)
+    end = S.vacation_end_for(p, 7, now)
+    assert end.astimezone(tz) == tz.localize(datetime(2026, 12, 25, 1, 0))
+    last, back = S.vacation_days(p, end)
+    assert (S.fmt_day(last), S.fmt_day(back)) == ('Thu 24 Dec', 'Fri 25 Dec')
+    # Just after midnight, before the 01:00 reset, the game day is still Friday: 1 day = Friday only
+    early = tz.localize(datetime(2026, 12, 19, 0, 30)).astimezone(timezone.utc)
+    assert S.vacation_end_for(p, 1, early).astimezone(tz) == tz.localize(datetime(2026, 12, 19, 1, 0))
+    choices = S.vacation_choices(p, now)
+    assert len(choices) == 30 and choices[0] == 'Fri 18 Dec' and choices[6] == 'Thu 24 Dec'
+
+    p.is_on_vacation, p.vacation_end_date = True, end.replace(tzinfo=None)
+    assert S.vacation_status(p, now) == {'last': 'Thu 24 Dec', 'back': 'Fri 25 Dec', 'days_left': 7}
+    on_last_day = tz.localize(datetime(2026, 12, 24, 23, 0)).astimezone(timezone.utc)
+    assert S.vacation_status(p, on_last_day)['days_left'] == 1
 
 
 # --- penalty ladder ---
