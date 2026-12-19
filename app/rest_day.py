@@ -56,6 +56,8 @@ def status(player, now=None):
 
 def take_today(player, now=None):
     """Make today this week's rest day. Returns (ok, message)."""
+    if player.is_on_vacation:
+        return False, "You're on vacation: missed dailies already don't count against you. Keep your rest day."
     today = game_today(player, now)
     current = rest_day_for_week(player, today)
     if current == today:

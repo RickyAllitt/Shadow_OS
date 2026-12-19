@@ -46,6 +46,13 @@ def test_deadline_nudges_use_local_time_once_per_day(app):
     assert tasks.send_due_deadline_reminders(app, local('America/New_York', 2026, 11, 25, 8, 0)) == 1  # next day
 
 
+def test_deadline_nudges_still_come_on_vacation(app):
+    p = player(is_on_vacation=True)
+    db.session.add(Quest(title='Report', player_id=p.id, due_date=datetime(2026, 11, 24, 23, 0)))
+    db.session.commit()
+    assert tasks.send_due_deadline_reminders(app, local('Europe/Madrid', 2026, 11, 24, 9, 0)) == 1
+
+
 def test_deadline_nudges_catch_up_after_sleeping(app):
     """If the app was asleep at 08:00, the first tick afterwards still sends today's nudges."""
     p = player()

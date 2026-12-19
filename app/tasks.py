@@ -46,8 +46,7 @@ def send_due_deadline_reminders(app_instance, now=None):
         now = now or datetime.now(timezone.utc)
         sent = 0
         for player in Player.query.filter_by(setup_complete=True).all():
-            if player.is_on_vacation:
-                continue
+            # Quests keep their deadlines on vacation, so these reminders still come
             tz = player_tz(player)
             local_now = now.astimezone(tz)
             if local_now.hour < DEADLINE_HOUR:

@@ -128,7 +128,8 @@ class Player(UserMixin, db.Model):
     is_on_vacation = db.Column(db.Boolean, default=False)
     vacation_start_date = db.Column(db.DateTime, nullable=True)
     vacation_end_date = db.Column(db.DateTime, nullable=True)
-    last_vacation_date = db.Column(db.DateTime, nullable=True)
+    last_vacation_date = db.Column(db.DateTime, nullable=True)   # when the last one started
+    last_vacation_end = db.Column(db.DateTime, nullable=True)    # when it ended: 30-day cooldown from here
     vacation_count = db.Column(db.Integer, default=0)
 
     # --- LOCALE & REMINDERS ---

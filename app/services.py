@@ -219,9 +219,6 @@ def check_weekly_reset(player):
         db.session.commit()
         return False
 
-    if player.is_on_vacation:
-        return False
-
     # Convert everything to Game Time for logic
     now_utc = datetime.now(timezone.utc)
     tz = player_tz(player)
@@ -842,17 +839,12 @@ def check_daily_reset(player):
         db.session.commit()
         return False
         
-    if player.is_on_vacation:
-        # Check if vacation has naturally ended
-        now = datetime.now(timezone.utc)
-        if player.vacation_end_date and now >= player.vacation_end_date.replace(tzinfo=timezone.utc):
-            end_vacation(player)
-            return True, ["VACATION ENDED. WELCOME BACK, HUNTER."] # Reset might occur after vacation ends
-        return False, []
-
     now_utc = datetime.now(timezone.utc)
     now = now_utc
     tz = player_tz(player)
+    # A vacation changes nothing but this: a day inside it with dailies left undone is not held
+    # against the player (like a rest day). Resets, streaks and rewards carry on as normal.
+    vacation_span = vacation_game_days(player) if player.is_on_vacation else None
     now_game = now_utc.astimezone(tz)
     latest_reset_game = get_latest_daily_reset_time(now_game, tz)
     
@@ -903,7 +895,9 @@ def check_daily_reset(player):
         closed_day = player.last_daily_reset.astimezone(tz).date()
         from app.rest_day import is_rest_day
         rest_skip = not success and is_rest_day(player, closed_day)  # rest day: dailies were optional
-        if total_dailies and not rest_skip:  # an unfinished rest day is not a missed day
+        vacation_skip = (not success and not rest_skip and vacation_span is not None
+                         and vacation_span[0] <= closed_day <= vacation_span[1])
+        if total_dailies and not rest_skip and not vacation_skip:  # an unfinished rest day is not a missed day
             from app.league import record
             record(player, 'daily_result', success=success, when=player.last_daily_reset)
         
@@ -921,6 +915,8 @@ def check_daily_reset(player):
                                 f"Your {player.current_streak}-day streak is safe.")
             else:
                 messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
+        elif vacation_skip:
+            messages.append(f"VACATION: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
         elif not success and vanished:
             messages.append(f"VANISH: the System looked the other way. Your {player.current_streak}-day streak is safe.")
         elif not success and (player.streak_freezes or 0) > 0:
@@ -1063,9 +1059,15 @@ def check_daily_reset(player):
             
     if reset_occurred:
         player.last_daily_reset = now # Align exact time
+
+    if player.is_on_vacation and player.vacation_end_date and now >= _utc(player.vacation_end_date):
+        messages.append(_finish_vacation(player, _utc(player.vacation_end_date)))
+        reset_occurred = True
+
+    if reset_occurred:
         db.session.commit()
         return True, messages
-        
+
     return False, []
 
 def get_categorized_quests(player_id):
@@ -1462,11 +1464,13 @@ def start_vacation(player, days):
     if player.hardcore and player.hardcore_until and now < _utc(player.hardcore_until):
         return False, "HARDCORE: no vacations until your run ends."
 
-    # Check monthly limit
-    if player.last_vacation_date:
-        if player.last_vacation_date.month == now.month and player.last_vacation_date.year == now.year:
-            return False, "MONTHLY LIMIT EXCEEDED: You have already used your vacation for this month."
-            
+    if player.is_on_vacation:
+        return False, "You're already on vacation."
+    available = next_vacation_at(player)
+    if available and now < available:
+        return False, (f"VACATION ON COOLDOWN: the next one is available on "
+                       f"{fmt_day(available.astimezone(player_tz(player)).date())} (30 days after the last one ended).")
+
     end = vacation_end_for(player, days, now)
     player.is_on_vacation = True
     player.vacation_start_date = now
@@ -1476,7 +1480,49 @@ def start_vacation(player, days):
 
     db.session.commit()
     last, back = vacation_days(player, end)
-    return True, f"VACATION ACTIVATED: System frozen. Last day off {fmt_day(last)}, back on {fmt_day(back)}."
+    return True, (f"VACATION STARTED: missed dailies won't count against you. "
+                  f"Last day off {fmt_day(last)}, back on {fmt_day(back)}.")
+
+
+VACATION_COOLDOWN = timedelta(days=30)
+
+
+def next_vacation_at(player):
+    """When the next vacation can start: 30 days after the last one ended (None: no limit now).
+    Vacations from before end dates were kept count from their start."""
+    last = player.last_vacation_end or player.last_vacation_date
+    return _utc(last) + VACATION_COOLDOWN if last else None
+
+
+def vacation_game_days(player):
+    """(first, last) game day the current vacation covers."""
+    tz = player_tz(player)
+    start = player.vacation_start_date or datetime.now(timezone.utc)
+    first = get_latest_daily_reset_time(_utc(start).astimezone(tz), tz).date()
+    last = vacation_days(player, player.vacation_end_date)[0] if player.vacation_end_date else first
+    return first, last
+
+
+def last_vacation_summary(player, now=None):
+    """For the vacation picker: when the last one was, and when the next one can start."""
+    now = now or datetime.now(timezone.utc)
+    tz = player_tz(player)
+    out = {}
+    if player.last_vacation_date and not player.is_on_vacation:
+        first = get_latest_daily_reset_time(_utc(player.last_vacation_date).astimezone(tz), tz).date()
+        if player.last_vacation_end:
+            last = vacation_days(player, player.last_vacation_end)[0]
+            last = max(first, last)
+            days = (last - first).days + 1
+            out['last'] = (f"{fmt_day(first)} – {fmt_day(last)} ({days} day{'s' if days != 1 else ''})"
+                           if last != first else f"{fmt_day(first)} (1 day)")
+        else:
+            out['last'] = f"started {fmt_day(first)}"
+    available = next_vacation_at(player)
+    if available and now < available:
+        out['next'] = fmt_day(available.astimezone(tz).date())
+        out['next_in'] = (available.astimezone(tz).date() - now.astimezone(tz).date()).days
+    return out
 
 
 def vacation_end_for(player, days, now=None):
@@ -1520,27 +1566,28 @@ def vacation_choices(player, now=None):
     return [fmt_day(vacation_days(player, vacation_end_for(player, d, now))[0]) for d in range(1, 31)]
 
 def end_vacation(player):
-    """
-    Deactivates vacation mode and applies stat penalties if applicable.
-    """
+    """Ends a vacation early (RESUME EARLY)."""
     if not player.is_on_vacation:
         return False, "You are not on vacation."
-        
-    now = datetime.now(timezone.utc)
-    # Ensure start date is offset-aware
-    start_date = player.vacation_start_date
-    if start_date.tzinfo is None:
-        start_date = start_date.replace(tzinfo=timezone.utc)
-        
-    duration = now - start_date
+    _, msgs = check_daily_reset(player) or (False, [])  # days so far are still covered
+    if not player.is_on_vacation:  # it had already run out
+        return True, msgs[-1]
+    msg = _finish_vacation(player, datetime.now(timezone.utc))
+    db.session.commit()
+    return True, msg
+
+
+def _finish_vacation(player, ended_at):
+    """Close the vacation: record when it ended (the 30-day cooldown counts from here) and take
+    1 point from every stat per full week away, softened by Vitality."""
+    start_date = _utc(player.vacation_start_date) or ended_at
+    duration = ended_at - start_date
     weeks = int(duration.days / 7)
-    
-    # Stat Penalty: -1 to every stat for every week ACTUALLY spent
-    # Endurance (Vitality) reduces this loss by 10% per 10 VIT.
+
     if weeks > 0:
         endurance = (player.vitality / 10) * 0.1
         final_loss = max(0, int(weeks * (1.0 - endurance)))
-        
+
         if final_loss > 0:
             player.strength = max(1, player.strength - final_loss)
             player.intelligence = max(1, player.intelligence - final_loss)
@@ -1552,17 +1599,12 @@ def end_vacation(player):
             msg = f"VACATION OVER: You returned after {duration.days} days. Your high Vitality prevented all stat decay."
     else:
         msg = "VACATION OVER: Welcome back, Hunter. No stat reduction applied."
-        
+
     player.is_on_vacation = False
     player.vacation_start_date = None
     player.vacation_end_date = None
-    # Come back to a fresh day: the days away are not replayed as missed days at the next visit
-    player.last_daily_reset = now
-    for quest in Quest.query.filter_by(player_id=player.id, is_daily=True).all():
-        quest.is_completed = False
-        quest.progress = 0
-    db.session.commit()
-    return True, msg
+    player.last_vacation_end = ended_at
+    return msg
 
 # --- NOTIFICATION SYSTEM LOGIC ---
 from app.models import Notification

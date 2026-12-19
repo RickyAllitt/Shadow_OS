@@ -87,7 +87,7 @@
                 {% if player.is_on_vacation %}
                 <div class="tooltip">
                     {{ icon('tree-palm', 'icon-frost') }}
-                    <span class="tooltiptext">VACATION: Stat decay halted.</span>
+                    <span class="tooltiptext">VACATION: missed dailies don't count against you.</span>
                 </div>
                 {% endif %}
 
@@ -382,7 +382,9 @@
                 <a href="{{ url_for('main.analytics') }}" class="btn-action u-text-decoration-none cmd-analytics">ANALYTICS</a>
 
                 <a href="{{ url_for('main.weekly_report') }}" class="btn-action u-text-decoration-none cmd-report">REPORT</a>
+                {% if not player.is_on_vacation %}
                 <button onclick="document.getElementById('vacationModal').style.display='flex'" class="btn-action cmd-vacation">VACATION</button>
+                {% endif %}
             </div>
         </section>
     </div>
@@ -418,7 +420,7 @@
             {% if rest.today %}
             <div class="rest-banner">{{ icon('tree-palm') }} <strong>REST DAY</strong> · Dailies are optional today. Finished ones
                 still pay; missed ones don't count against you.</div>
-            {% elif rest.can_take %}
+            {% elif rest.can_take and not player.is_on_vacation %}{# vacation days are covered already #}
             <form method="POST" action="{{ url_for('main.rest_today') }}" class="rest-take"
                 onsubmit="return confirm('Use this week\'s rest day today? You get one per week.');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -717,13 +719,32 @@
             <h2 class="u-color-cyan vacation-title">VACATION PROTOCOL</h2>
             <div class="vacation-divider">
             </div>
-            <p class="u-font-small u-color-muted">System Freeze Authorization</p>
+            <p class="u-font-small u-color-muted">Penalty Shield Authorization</p>
         </div>
 
+        {% if vacation_history.last %}
+        <div class="vacation-history">
+            <small>LAST VACATION</small>
+            <strong>{{ vacation_history.last }}</strong>
+        </div>
+        {% endif %}
+
+        {% if vacation_history.next %}
+        <div class="vacation-cooldown">
+            {{ icon('hourglass') }}
+            <div>
+                <small>NEXT VACATION</small>
+                <strong>{{ vacation_history.next }}</strong>
+                <span>in {{ vacation_history.next_in }} day{{ 's' if vacation_history.next_in != 1 }} · 30 days after the last one ended</span>
+            </div>
+        </div>
+        <button type="button" class="btn-cancel u-width-100"
+            onclick="document.getElementById('vacationModal').style.display='none'">CLOSE</button>
+        {% else %}
         <form action="{{ url_for('main.start_vacation_route') }}" method="POST" id="vacationForm">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-            <div class="u-mb-30 vacation-box">
+            <div class="u-mb-20 vacation-box">
                 <div class="u-flex u-justify-between u-align-center u-mb-10">
                     <span class="u-color-white u-font-bold">DURATION</span>
                     <span id="dayDisplay" class="u-color-cyan u-font-size-2rem u-font-bold">7 DAYS</span>
@@ -740,18 +761,19 @@
             </div>
 
             <div class="u-mb-20 vacation-note">
-                <strong class="u-color-white">While frozen:</strong>
-                Today counts as day 1. Dailies, penalties and your streak are paused until the day you're back.
-                Each full week away costs 1 point from every stat (high VIT softens it). One vacation per month.
+                <strong class="u-color-white">On vacation</strong> everything works as normal: dailies reset,
+                streaks grow, quests pay out. A day you don't finish your dailies just doesn't count against you
+                (no lost streak, debuff or Penalty Zone). Today counts as day 1. Each full week away costs
+                1 point from every stat (high VIT softens it). The next vacation opens 30 days after this one ends.
             </div>
 
             <div class="u-flex u-gap-10">
                 <button type="button" class="btn-cancel"
                     onclick="document.getElementById('vacationModal').style.display='none'">CANCEL</button>
-                <button type="submit" class="btn-complete u-width-100 btn-vacation-start">INITIATE
-                    FREEZE</button>
+                <button type="submit" class="btn-complete u-width-100 btn-vacation-start">START VACATION</button>
             </div>
         </form>
+        {% endif %}
     </div>
 </div>
 
@@ -790,7 +812,8 @@
 <div class="vacation-overlay vacation-frame">
 </div>
 <div class="vacation-hud" role="status">
-    <div class="vh-head">{{ icon('snowflake') }} SYSTEM FROZEN</div>
+    <div class="vh-head">{{ icon('tree-palm') }} VACATION MODE</div>
+    <p class="vh-sub">Missed dailies don't count against you</p>
     {% if vacation %}
     <div class="vh-count">
         {% if vacation.days_left <= 1 %}
@@ -808,7 +831,7 @@
     </div>
     {% endif %}
     <form action="{{ url_for('main.end_vacation_route') }}" method="POST"
-        onsubmit="return confirm('End your vacation now? You can\'t start another one this month.')">
+        onsubmit="return confirm('End your vacation now? The next one opens 30 days from today.')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="vh-resume">RESUME EARLY</button>
     </form>

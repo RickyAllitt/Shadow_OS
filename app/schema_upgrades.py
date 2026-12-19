@@ -287,6 +287,8 @@ def _run_schema_upgrades():
     _add_column('quest', 'created_at', 'DATETIME')
     _add_column('player', 'skill_target_id', 'INTEGER')
     _add_column('player', 'skill_target_until', 'DATETIME')
+    # When the last vacation ended: the next one is 30 days later
+    _add_column('player', 'last_vacation_end', 'DATETIME')
     _normalize_conditions()
     for table in PLAYER_ID_INDEXES:
         _ensure_player_id_index(table)

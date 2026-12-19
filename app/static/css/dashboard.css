@@ -1504,3 +1504,69 @@
         padding-bottom: calc(16px + env(safe-area-inset-bottom));
     }
 }
+
+.vh-sub {
+    margin: 4px 0 0;
+    font-size: 0.8rem;
+    color: #80deea;
+}
+
+/* Vacation picker: the last vacation, and the cooldown before the next one */
+.vacation-history {
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    border: 1px solid #333;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.3);
+}
+
+.vacation-history small,
+.vacation-cooldown small {
+    font-size: 0.65rem;
+    letter-spacing: 2px;
+    color: #80deea;
+}
+
+.vacation-history small,
+.vacation-history strong {
+    display: block;
+}
+
+.vacation-history strong {
+    margin-top: 2px;
+    color: #fff;
+}
+
+.vacation-cooldown {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+    padding: 16px;
+    border: 1px solid rgba(0, 188, 212, 0.5);
+    border-radius: 8px;
+    background: rgba(0, 188, 212, 0.08);
+}
+
+.vacation-cooldown > .icon {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    color: #00bcd4;
+}
+
+.vacation-cooldown small,
+.vacation-cooldown strong,
+.vacation-cooldown span {
+    display: block;
+}
+
+.vacation-cooldown strong {
+    font-size: 1.4rem;
+    color: #fff;
+}
+
+.vacation-cooldown span {
+    font-size: 0.8rem;
+    color: #aaa;
+}

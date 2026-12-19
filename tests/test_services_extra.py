@@ -26,22 +26,38 @@ def utc(**delta):
 
 # --- vacation ---
 
-def test_start_vacation_once_per_month(app):
+def test_vacation_cooldown_is_30_days_from_when_the_last_one_ended(app):
     p = player()
     ok, msg = S.start_vacation(p, 5)
     assert ok and p.is_on_vacation and p.vacation_count == 1
     length = S._utc(p.vacation_end_date) - S._utc(p.vacation_start_date)
     assert timedelta(days=4) < length <= timedelta(days=5)  # today counts: ends at a daily reset
     assert 'Last day off' in msg and 'back on' in msg
+    assert S.start_vacation(p, 5) == (False, "You're already on vacation.")
+
+    ok, _ = S.end_vacation(p)
+    assert ok and p.last_vacation_end is not None
     ok, msg = S.start_vacation(p, 5)
-    assert not ok and 'MONTHLY LIMIT' in msg
+    assert not ok and 'VACATION ON COOLDOWN' in msg and '30 days after the last one ended' in msg
+
+    p.last_vacation_end = utc(days=-29)
+    assert not S.start_vacation(p, 3)[0]
+    p.last_vacation_end = utc(days=-30, minutes=-1)
+    assert S.start_vacation(p, 3)[0] and p.vacation_count == 2
+
+
+def test_vacation_from_before_end_dates_counts_from_its_start(app):
+    p = player(last_vacation_date=utc(days=-29).replace(tzinfo=None))
+    assert not S.start_vacation(p, 3)[0]
+    p.last_vacation_date = utc(days=-31).replace(tzinfo=None)
+    assert S.start_vacation(p, 3)[0]
 
 
 def test_end_vacation_stat_decay_and_vitality_mitigation(app):
     p = player(strength=10, intelligence=10, agility=10, sense=10, vitality=1,
                is_on_vacation=True, vacation_start_date=utc(days=-15))
     ok, msg = S.end_vacation(p)
-    assert ok and not p.is_on_vacation and p.vacation_end_date is None
+    assert ok and not p.is_on_vacation and p.vacation_end_date is None and p.last_vacation_end
     assert p.strength == 9 and 'Stats reduced by 1' in msg  # 2 weeks * (1 - 0.01) -> 1
 
     tank = player(name='T', vitality=100, is_on_vacation=True, vacation_start_date=utc(days=-15))
@@ -55,25 +71,70 @@ def test_end_vacation_stat_decay_and_vitality_mitigation(app):
     assert S.end_vacation(player(name='N')) == (False, "You are not on vacation.")
 
 
-def test_daily_reset_paused_then_resumes_after_vacation(app):
-    p = player(last_daily_reset=utc(days=-3), is_on_vacation=True,
-               vacation_start_date=utc(days=-3), vacation_end_date=utc(days=2))
-    assert S.check_daily_reset(p) == (False, [])
-    p.vacation_end_date = utc(hours=-1)
-    occurred, msgs = S.check_daily_reset(p)
-    assert occurred and 'VACATION ENDED' in msgs[0] and not p.is_on_vacation
-
-
-def test_coming_back_from_vacation_is_a_fresh_day_not_missed_days(app):
-    p = player(current_streak=5, last_daily_reset=utc(days=-8), is_on_vacation=True,
-               vacation_start_date=utc(days=-8), vacation_end_date=utc(hours=-1))
+def test_days_reset_as_normal_during_a_vacation_but_misses_are_forgiven(app):
+    p = player(current_streak=4, last_daily_reset=utc(days=-1), is_on_vacation=True,
+               vacation_start_date=utc(days=-1), vacation_end_date=utc(days=5))
     daily = Quest(player_id=p.id, title='Read', is_daily=True, is_completed=True, progress=3)
     db.session.add(daily)
     db.session.commit()
-    S.check_daily_reset(p)            # ends the vacation
-    assert S.check_daily_reset(p) == (False, [])  # the next visit replays nothing
+    occurred, _ = S.check_daily_reset(p)          # a completed day: counts like any other
+    assert occurred and p.current_streak == 5 and not daily.is_completed and daily.progress == 0
+    assert p.is_on_vacation
+
+    p.last_daily_reset = utc(days=-1)            # the next day: nothing done
+    occurred, msgs = S.check_daily_reset(p)
+    assert occurred and any(m.startswith('VACATION: 0/1 dailies done') for m in msgs)
+    assert p.current_streak == 5 and not p.has_debuff and p.consecutive_missed_days == 0
+
+
+def test_no_rest_day_needed_on_vacation(app):
+    from app import rest_day
+    p = player(is_on_vacation=True, vacation_start_date=utc(days=-1), vacation_end_date=utc(days=5))
+    ok, msg = rest_day.take_today(p)
+    assert not ok and 'Keep your rest day' in msg and p.rest_day_date is None
+
+
+def test_weekly_reset_runs_during_a_vacation(app):
+    p = player(gold=100, is_on_vacation=True, vacation_start_date=utc(days=-9), vacation_end_date=utc(days=5),
+               last_weekly_reset=utc(days=-9))
+    assert S.check_weekly_reset(p) and p.gold == 50
+
+
+def test_coming_back_from_vacation_no_missed_days_held_against_you(app):
+    end = utc(hours=-1)
+    p = player(current_streak=5, last_daily_reset=utc(days=-8), is_on_vacation=True,
+               vacation_start_date=utc(days=-8), vacation_end_date=end)
+    db.session.add(Quest(player_id=p.id, title='Read', is_daily=True))
+    db.session.commit()
+    occurred, msgs = S.check_daily_reset(p)
+    assert occurred and msgs[-1].startswith('VACATION OVER') and not p.is_on_vacation
     assert p.current_streak == 5 and not p.has_debuff and not p.in_penalty_zone
-    assert not daily.is_completed and daily.progress == 0
+    assert S._utc(p.last_vacation_end) == end
+    assert S.check_daily_reset(p) == (False, [])  # the next visit replays nothing
+
+
+def test_days_after_the_vacation_count_as_normal(app):
+    p = player(current_streak=5, last_daily_reset=utc(days=-6), is_on_vacation=True,
+               vacation_start_date=utc(days=-6), vacation_end_date=utc(days=-2))
+    db.session.add(Quest(player_id=p.id, title='Read', is_daily=True))
+    db.session.commit()
+    S.check_daily_reset(p)
+    # 5 days inside the vacation forgiven, the one after it is a missed day
+    assert not p.is_on_vacation and p.consecutive_missed_days == 1 and p.has_debuff and p.current_streak == 0
+
+
+def test_last_vacation_summary(app):
+    import pytz
+    tz = pytz.timezone('Europe/Madrid')
+    p = player(timezone='Europe/Madrid',
+               last_vacation_date=tz.localize(datetime(2026, 12, 4, 20, 0)).astimezone(timezone.utc),
+               last_vacation_end=tz.localize(datetime(2026, 12, 14, 1, 0)).astimezone(timezone.utc))
+    now = tz.localize(datetime(2026, 12, 19, 12, 0)).astimezone(timezone.utc)
+    assert S.last_vacation_summary(p, now) == {'last': 'Fri 4 Dec – Sun 13 Dec (10 days)',
+                                               'next': 'Wed 13 Jan', 'next_in': 25}
+    later = tz.localize(datetime(2027, 1, 13, 2, 0)).astimezone(timezone.utc)
+    assert S.last_vacation_summary(p, later) == {'last': 'Fri 4 Dec – Sun 13 Dec (10 days)'}
+    assert S.last_vacation_summary(player(name='New')) == {}
 
 
 def test_vacation_ends_at_a_daily_reset_and_reports_its_dates(app):
@@ -172,11 +233,9 @@ def test_weekly_reset_edge_cases(app):
     p = player(gold=500)
     p.last_weekly_reset = None
     assert S.check_weekly_reset(p) is False and p.last_weekly_reset is not None
-    p.is_on_vacation = True
     p.last_weekly_reset = utc(days=-30)
-    assert S.check_weekly_reset(p) is False and p.gold == 500
-    p.is_on_vacation = False
     assert S.check_weekly_reset(p) is True and p.gold == 250  # halved
+    assert S.check_weekly_reset(p) is False and p.gold == 250  # once per week
 
 
 # --- web push ---
