@@ -12,9 +12,9 @@ triggered over HTTP by an external cron (/tasks/run), which wakes sleeping free-
     Void rest over   push when a rest ends, a nudge 10 min later            send_focus_rest_reminders
                      (also its own 1-minute job, so the first push is on time)
 
-The database bills every query (TiDB's free quota is monthly) and these run day and night, so they
-stay quiet: overlapping ticks (in-process + cron) run once, only reminders are checked every tick,
-the rest every SLOW_TASK_MINUTES, the 1-minute job asks nothing unless a rest is running, and
+The database is billed for every minute it is awake (see app/db_idle.py), so ticks avoid waking it:
+a tick only asks it something when a reminder falls due or SLOW_TASK_MINUTES have passed, the
+1-minute job only around the end of a rest, overlapping ticks (in-process + cron) run once, and
 ticks stop overnight (QUIET_HOURS). Whatever came due meanwhile is sent by the first morning tick.
 """
 import fcntl
@@ -27,7 +27,7 @@ from app.extensions import db
 from app.models import ActivityEvent, Notification, Player, Quest
 
 TICK_MINUTES = 5
-SLOW_TASK_MINUTES = 30          # everything that doesn't need to be on time to the minute
+SLOW_TASK_MINUTES = 60          # everything that doesn't need to be on time to the minute
 DEFAULT_QUIET_HOURS = '1-7'      # 01:00 (the daily reset) to 07:00, GAME_TIMEZONE: nothing falls due
 DEADLINE_HOUR = 8
 WEEKLY_REPORT_HOUR = 8          # Monday, GAME_TIMEZONE (the league's shared week)
@@ -41,10 +41,26 @@ def _state_file(name):
     return os.path.join(os.environ.get('TASK_STATE_DIR') or tempfile.gettempdir(), f'shadow_os_{name}')
 
 
-def _touch(name):
+def _touch(name, at=None):
+    """Set the file's time to now, or to the timestamp `at`."""
     path = _state_file(name)
     with open(path, 'a'):
-        os.utime(path)
+        os.utime(path, None if at is None else (at, at))
+
+
+def _forget(name):
+    try:
+        os.remove(_state_file(name))
+    except FileNotFoundError:
+        pass
+
+
+def _is_due(name, if_missing):
+    """Has the time stored in the file come?"""
+    try:
+        return os.path.getmtime(_state_file(name)) <= time.time()
+    except FileNotFoundError:
+        return if_missing
 
 
 def _claim_turn(name, minutes):
@@ -124,8 +140,8 @@ def focus_rest_started():
 
 
 def watch_focus_rests(app_instance):
-    """1-minute job: no database query unless a rest is running."""
-    if not os.path.exists(_state_file('focus_rest')):
+    """1-minute job: no database query unless a rest is (about to be) over."""
+    if not _is_due('focus_rest', if_missing=False):
         return 0
     return send_focus_rest_reminders(app_instance)
 
@@ -140,13 +156,14 @@ def send_focus_rest_reminders(app_instance, now=None):
     with app_instance.app_context():
         now_naive = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None)
         # Clear the flag before looking: a rest saved meanwhile sets it again and is never lost
-        try:
-            os.remove(_state_file('focus_rest'))
-        except FileNotFoundError:
-            pass
+        _forget('focus_rest')
         resting = Player.query.filter(Player.focus_rest_ends_at.isnot(None)).all()
         if resting:
-            _touch('focus_rest')
+            # Look again when the next one ends, needs its nudge or can be dropped
+            steps = [p.focus_rest_ends_at + after for p in resting
+                     for after in (timedelta(0), FOCUS_NUDGE_AFTER, FOCUS_REMINDER_EXPIRY + timedelta(seconds=1))]
+            _touch('focus_rest', min((s for s in steps if s > now_naive), default=now_naive)
+                   .replace(tzinfo=timezone.utc).timestamp())
         due = [p for p in resting if p.focus_rest_ends_at <= now_naive]
         sent = 0
         for player in due:
@@ -245,15 +262,39 @@ def is_quiet_time(now=None):
 
 def tick(app_instance):
     """
-    What the scheduler and the /tasks/run cron call. When both fire, the second one does nothing;
-    the slow tasks join in every SLOW_TASK_MINUTES. (A minute of slack absorbs timer jitter.)
+    What the scheduler and the /tasks/run cron call. When both fire, the second one does nothing.
+    Most ticks find nothing due and leave the database asleep: the slow tasks run every
+    SLOW_TASK_MINUTES (a minute of slack absorbs timer jitter), reminders when the next one is due.
     """
     if is_quiet_time():
         return {}
     if not _claim_turn('tick', TICK_MINUTES - 1):
         return {}
-    skip = () if _claim_turn('slow_tasks', SLOW_TASK_MINUTES - 1) else SLOW_TASKS
-    return run_due_tasks(app_instance, skip=skip)
+    slow = _claim_turn('slow_tasks', SLOW_TASK_MINUTES - 1)
+    if not slow and not _is_due('next_reminder', if_missing=True):
+        return {}
+    results = run_due_tasks(app_instance, skip=() if slow else SLOW_TASKS)
+    try:
+        _plan_next_reminder(app_instance)
+    except Exception:  # no plan: the next tick simply asks again
+        app_instance.logger.exception("Planning the next reminder failed")
+    return results
+
+
+def reminders_changed():
+    """A player changed their reminder time or timezone: the next tick must look again."""
+    _forget('next_reminder')
+
+
+def _plan_next_reminder(app_instance, now=None):
+    """Remember when the next daily reminder falls due (today's later ones; tomorrow's are planned then)."""
+    from app.services import reminder_due_at
+    now = now or datetime.now(timezone.utc)
+    _forget('next_reminder')
+    with app_instance.app_context():
+        dues = [reminder_due_at(p, now) for p in Player.query.filter_by(setup_complete=True).all()]
+    later = [d for d in dues if d is not None and d > now]
+    _touch('next_reminder', min(later, default=now + timedelta(days=1)).timestamp())
 
 
 def run_due_tasks(app_instance, now=None, skip=()):

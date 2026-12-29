@@ -1428,6 +1428,8 @@ def update_locale():
         set_weekly(current_user, weekday)
         rest_note = f" Weekly rest day: {WEEKDAYS[weekday]}." if weekday is not None else " Weekly rest day off."
     db.session.commit()
+    from app.tasks import reminders_changed
+    reminders_changed()
     flash(f"Saved: timezone {current_user.timezone}, "
           + (f"daily reminder at {reminder}." if reminder else "daily reminder off.") + rest_note, "success")
     return _back()

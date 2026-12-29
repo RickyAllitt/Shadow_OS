@@ -11,6 +11,10 @@ def create_app(config_class=Config):
     from .extensions import login_manager, csrf
     login_manager.init_app(app)
     csrf.init_app(app)
+    if app.config['SQLALCHEMY_DATABASE_URI'].startswith('mysql'):  # TiDB: billed while a connection is open
+        from .db_idle import close_when_idle
+        with app.app_context():
+            close_when_idle(db.engine)
     
     # Background jobs: started here so they run however the app is launched (gunicorn, run.py, flask run).
     # One process per machine runs them (file lock); disabled in tests and with SCHEDULER_ENABLED=0.

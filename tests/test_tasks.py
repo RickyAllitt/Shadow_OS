@@ -138,16 +138,39 @@ def _age(tmp_path, name, minutes):
     os.utime(tmp_path / f'shadow_os_{name}', (then, then))
 
 
-def test_overlapping_ticks_run_once_and_slow_tasks_every_half_hour(app, queries, tmp_path):
-    player()
+def test_ticks_leave_the_database_asleep_until_something_is_due(app, queries, tmp_path):
+    player(reminder_time=None)
     assert set(tasks.tick(app)) >= tasks.SLOW_TASKS | {'reminders', 'focus_rest'}
     queries.clear()
-    assert tasks.tick(app) == {} and queries == []          # the cron right after the scheduler
+    assert tasks.tick(app) == {} and queries == []              # the cron right after the scheduler
     _age(tmp_path, 'tick', 5)
-    assert set(tasks.tick(app)) == {'reminders', 'focus_rest'}  # the next tick
-    assert len(queries) <= 2
-    _age(tmp_path, 'tick', 5); _age(tmp_path, 'slow_tasks', 30)
-    assert set(tasks.tick(app)) >= tasks.SLOW_TASKS
+    assert tasks.tick(app) == {} and queries == []              # the next tick: nothing can be due
+    _age(tmp_path, 'tick', 5); _age(tmp_path, 'slow_tasks', 60)
+    assert set(tasks.tick(app)) >= tasks.SLOW_TASKS             # the hourly round
+
+
+def test_reminders_are_planned_and_still_on_time(app, queries, tmp_path):
+    p = player(timezone='Europe/Madrid', reminder_time='21:00')
+    db.session.add(Quest(title='Read', player_id=p.id, is_daily=True)); db.session.commit()
+    plan = tmp_path / 'shadow_os_next_reminder'
+    tasks._plan_next_reminder(app, local('Europe/Madrid', 2026, 12, 29, 10, 0))
+    assert plan.stat().st_mtime == local('Europe/Madrid', 2026, 12, 29, 21, 0).timestamp()
+    tasks._plan_next_reminder(app, local('Europe/Madrid', 2026, 12, 29, 21, 2))   # sent: nothing more today
+    assert plan.stat().st_mtime > local('Europe/Madrid', 2026, 12, 30, 20, 0).timestamp()
+    tasks._plan_next_reminder(app, local('Europe/Madrid', 2026, 12, 30, 7, 0))    # the hourly round replans
+    assert plan.stat().st_mtime == local('Europe/Madrid', 2026, 12, 30, 21, 0).timestamp()
+
+    tasks._claim_turn('slow_tasks', 0)
+    _age(tmp_path, 'next_reminder', 1)                           # its time has come
+    assert set(tasks.tick(app)) == {'reminders', 'focus_rest'}
+
+
+def test_changing_the_reminder_time_replans(auth_client, app, csrf_token, tmp_path):
+    tasks._plan_next_reminder(app)
+    assert (tmp_path / 'shadow_os_next_reminder').exists()
+    auth_client.post('/settings/locale', data={'csrf_token': csrf_token, 'timezone': 'Europe/Madrid', 'reminder_time': '20:30'})
+    assert Player.query.filter_by(name='AuthUser').one().reminder_time == '20:30'
+    assert not (tmp_path / 'shadow_os_next_reminder').exists()
 
 
 def test_no_ticks_overnight(app, queries, monkeypatch):
@@ -161,20 +184,27 @@ def test_no_ticks_overnight(app, queries, monkeypatch):
     assert tasks.tick(app) == {} and queries == []
 
 
-def test_minute_job_asks_nothing_unless_a_rest_is_running(app, queries):
+def test_minute_job_asks_only_when_a_rest_is_over(app, queries, tmp_path, monkeypatch):
+    monkeypatch.setattr('app.services.trigger_push_notification', lambda *a, **k: None)
     p = player()
     queries.clear()
-    assert tasks.watch_focus_rests(app) == 0 and queries == []
-    p.focus_rest_ends_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+    assert tasks.watch_focus_rests(app) == 0 and queries == []   # no rest running
+    ends = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+    p.focus_rest_ends_at = ends
     db.session.commit()
     tasks.focus_rest_started()
-    queries.clear()
-    tasks.watch_focus_rests(app); tasks.watch_focus_rests(app)
-    assert len(queries) == 2                                 # still resting: keeps watching
-    Player.query.update({Player.focus_rest_ends_at: None}); db.session.commit()
-    tasks.watch_focus_rests(app)                             # sees it's over
+    assert tasks.watch_focus_rests(app) == 0                     # looks once, then knows when it ends
     queries.clear()
     assert tasks.watch_focus_rests(app) == 0 and queries == []
+    flag = tmp_path / 'shadow_os_focus_rest'
+    assert flag.stat().st_mtime == pytest.approx(ends.replace(tzinfo=timezone.utc).timestamp(), abs=1)
+
+    assert tasks.send_focus_rest_reminders(app, (ends + timedelta(seconds=30)).replace(tzinfo=timezone.utc)) == 1
+    assert flag.stat().st_mtime == pytest.approx((ends + timedelta(minutes=10)).replace(tzinfo=timezone.utc).timestamp(), abs=1)
+    assert tasks.send_focus_rest_reminders(app, (ends + timedelta(minutes=10)).replace(tzinfo=timezone.utc)) == 1  # nudge
+    tasks.send_focus_rest_reminders(app, (ends + timedelta(minutes=61)).replace(tzinfo=timezone.utc))
+    tasks.send_focus_rest_reminders(app, (ends + timedelta(minutes=62)).replace(tzinfo=timezone.utc))
+    assert not flag.exists()                                     # dropped: nothing left to watch
 
 
 # --- scheduler start-up ---
