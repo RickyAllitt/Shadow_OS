@@ -201,11 +201,12 @@ def target_problem(player, quest, now=None):
     return None
 
 
-def eligible_targets(player, now=None):
-    """Open quests the Assassin could mark, most urgent first."""
+def eligible_targets(player, now=None, quests=None):
+    """Open quests the Assassin could mark, most urgent first (`quests`: the open ones, if already loaded)."""
     from app.models import Quest
-    quests = Quest.query.filter(Quest.player_id == player.id, Quest.is_completed.is_(False),
-                                Quest.is_daily.is_(False), Quest.is_penalty.is_(False)).all()
+    if quests is None:
+        quests = Quest.query.filter(Quest.player_id == player.id, Quest.is_completed.is_(False),
+                                    Quest.is_daily.is_(False), Quest.is_penalty.is_(False)).all()
     ok = [q for q in quests if target_problem(player, q, now) is None]
     return sorted(ok, key=lambda q: (q.priority or 4, q.due_date is None, q.due_date or datetime.max, q.id))
 

@@ -5,7 +5,8 @@ from dotenv import load_dotenv
 # Load environment variables BEFORE importing app to ensure Config gets DATABASE_URL
 load_dotenv()
 
-debug_mode = os.environ.get('FLASK_DEBUG', 'True').lower() in ['true', '1', 't']
+# On by default for local work only: the debugger lets anyone who can open the site run code on the server
+debug_mode = os.environ.get('FLASK_DEBUG', 'False' if os.environ.get('RENDER') else 'True').lower() in ['true', '1', 't']
 if __name__ == '__main__' and debug_mode:
     # The debug reloader runs a watcher + a serving child; background jobs run only in the child
     os.environ['SHADOW_RELOADER'] = '1'
@@ -13,7 +14,8 @@ if __name__ == '__main__' and debug_mode:
 from app import create_app
 from app.extensions import db
 from app.services import seed_database
-from app.schema_upgrades import SchemaPermissionError, create_tables, run_schema_upgrades
+from app.schema_upgrades import (SchemaPermissionError, create_tables, database_is_set_up, mark_database_set_up,
+                                 run_schema_upgrades)
 
 # Background jobs are registered inside create_app (app/tasks.py), so they also run under gunicorn
 # (wsgi.py imports this module, so the block below is skipped there).
@@ -34,6 +36,9 @@ def init_database():
         fcntl.flock(lock, fcntl.LOCK_EX)  # blocks until other workers finish
         try:
             with app.app_context():
+                if database_is_set_up():
+                    db.engine.dispose()   # see below: never share a connection with a forked worker
+                    return
                 try:
                     create_tables()  # create_all, tolerant of users without the REFERENCES privilege
                     run_schema_upgrades()
@@ -41,6 +46,7 @@ def init_database():
                     print("\n" + "=" * 78 + f"\n>> SCHEMA UPDATE NEEDED: {exc}\n" + "=" * 78 + "\n", flush=True)
                     raise SystemExit(1)
                 seed_database()
+                mark_database_set_up()
                 # Close the startup connections: gunicorn may fork workers from this process, and a
                 # connection (TLS session) shared by two processes corrupts both ("bad record mac").
                 db.session.remove()

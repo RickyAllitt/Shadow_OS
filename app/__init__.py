@@ -1,10 +1,13 @@
-from flask import Flask
+from flask import Flask, request
+from flask.sessions import SecureCookieSessionInterface
+from werkzeug.routing import IntegerConverter
 from config import Config
 from .extensions import db
 
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
+    app.url_map.converters['int'] = IdConverter
 
     # Initialize extensions
     db.init_app(app)
@@ -23,6 +26,21 @@ def create_app(config_class=Config):
     register_background_jobs(app, scheduler)
 
     login_manager.login_view = 'auth.login'
+
+    from .request_guard import register_request_guard
+    register_request_guard(app)
+
+    @app.before_request
+    def keep_objects_after_commit():
+        # A commit normally discards everything loaded, and each object is then fetched again one by one.
+        # A request's session lives for a single page, so what it loaded stays good.
+        db.session().expire_on_commit = False
+
+    @app.teardown_request
+    def forget_objects_after_request(_exc):
+        session = db.session()
+        session.expire_on_commit = True
+        session.expire_all()
 
     register_template_filters(app)
     register_security_headers(app)
@@ -59,14 +77,51 @@ CONTENT_SECURITY_POLICY = "; ".join([
 ])
 
 
+MAX_ID = 2 ** 31 - 1    # the largest number an id column holds
+
+
+class IdConverter(IntegerConverter):
+    """<int:...> in a route: numbers no id can have are "not found" instead of a database error."""
+    def __init__(self, url_map, *args, **kwargs):
+        super().__init__(url_map, *args, **{'max': MAX_ID, **kwargs})
+
+
+class PageSessions(SecureCookieSessionInterface):
+    """
+    Cookies only travel with pages. Files are the same for everyone and marked "public, cache for a
+    year": the login and session cookies used to be renewed on them too, so any shared cache on the way
+    could have stored one player's login and handed it to another. (It also cost a signature check and,
+    for the service worker's offline page, a database query per file.)
+    """
+    FILES = ('/service-worker.js', '/manifest.webmanifest', '/offline')
+
+    def _is_file(self, app):
+        return request.path.startswith(app.static_url_path + '/') or request.path in self.FILES
+
+    def open_session(self, app, request_):
+        if request_.path.startswith(app.static_url_path + '/') or request_.path in self.FILES:
+            return self.session_class()   # empty: nobody is signed in as far as a file is concerned
+        return super().open_session(app, request_)
+
+    def save_session(self, app, session, response):
+        if not self._is_file(app):
+            super().save_session(app, session, response)
+
+
 def register_security_headers(app):
+    app.session_interface = PageSessions()
+
     @app.after_request
     def security_headers(response):
         h = response.headers
+        if response.mimetype in ('text/html', 'application/json') and request.path not in PageSessions.FILES:
+            h.setdefault('Cache-Control', 'private, no-cache')   # personal: never kept by a shared cache
         h.setdefault('X-Content-Type-Options', 'nosniff')
         h.setdefault('X-Frame-Options', 'DENY')
         h.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
         h.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+        h.setdefault('Cross-Origin-Opener-Policy', 'same-origin')     # other sites' windows can't reach into this one
+        h.setdefault('Cross-Origin-Resource-Policy', 'same-origin')   # ...or load its files and answers
         if response.mimetype == 'text/html':
             h.setdefault('Content-Security-Policy', CONTENT_SECURITY_POLICY)
         if app.config.get('HTTPS_ONLY'):
@@ -79,7 +134,7 @@ def register_database_error_page(app):
     The database refuses connections (e.g. TiDB's monthly free quota is used up) or drops one: say so
     with a 503 instead of a bare "Internal Server Error". The page itself must not use the database.
     """
-    from flask import jsonify, request
+    from flask import jsonify
     from sqlalchemy.exc import OperationalError
 
     @app.errorhandler(OperationalError)
@@ -96,10 +151,12 @@ def register_database_error_page(app):
 
 def register_static_caching(app):
     """
-    url_for('static', ...) gets ?v=<file timestamp>, so a deploy that changes a file changes its URL.
+    url_for('static', ...) gets ?v=<hash of the file>, so a deploy that changes a file changes its URL.
     Versioned URLs are then cached for a year: pages stop re-checking every CSS/JS file on each load.
-    Unversioned paths (sounds, the service worker) keep the default check-every-time behaviour.
+    (A hash, not the file's timestamp: Render writes every file anew, so each deploy made everybody
+    download everything again.) Unversioned paths keep the default check-every-time behaviour.
     """
+    import hashlib
     import os
     versions = {}
 
@@ -110,7 +167,8 @@ def register_static_caching(app):
         name = values['filename']
         if name not in versions:
             try:
-                versions[name] = format(int(os.path.getmtime(os.path.join(app.static_folder, name))), 'x')
+                with open(os.path.join(app.static_folder, name), 'rb') as f:
+                    versions[name] = hashlib.sha256(f.read()).hexdigest()[:10]
             except OSError:
                 versions[name] = None
         if versions[name]:
@@ -118,7 +176,6 @@ def register_static_caching(app):
 
     @app.after_request
     def cache_versioned_static(response):
-        from flask import request
         if request.endpoint == 'static' and request.args.get('v') and response.status_code == 200:
             response.cache_control.public = True
             response.cache_control.max_age = 31536000
@@ -148,6 +205,14 @@ def register_template_filters(app):
         Inline SVG icon from static/icons/sprite.svg (Lucide). Sized to the text (1em) and coloured
         with currentColor. Decorative by default; pass label= for icons that carry meaning alone.
         """
+        key = (name, cls, label)
+        if key not in made:     # a dashboard has ~150 icons, nearly all repeats
+            made[key] = _icon(*key)
+        return made[key]
+
+    made = {}
+
+    def _icon(name, cls, label):
         if name not in icon_names:
             raise ValueError(f"Unknown icon '{name}'. Add it to scripts/build_icon_sprite.py and rebuild.")
         href = url_for('static', filename='icons/sprite.svg') + f'#i-{name}'

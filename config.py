@@ -38,13 +38,30 @@ if not _secret_key:
 HTTPS_ONLY = (os.environ.get('COOKIE_SECURE') or ('1' if os.environ.get('RENDER') else '0')).lower() in ('1', 'true', 'yes')
 
 
+def engine_options(url):
+    """
+    Hosted databases silently drop idle connections, so they're tested before use and recycled before
+    the server's idle timeout. On MySQL/TiDB app/db_idle.py does the testing (only after a pause).
+    """
+    if not url:
+        return {}
+    options = {'pool_recycle': 280}
+    if not url.startswith('mysql'):
+        return {**options, 'pool_pre_ping': True}
+    from urllib.parse import urlsplit
+    if (urlsplit(url).hostname or '').endswith('.tidbcloud.com'):
+        # Encrypt AND check who's answering. Without a CA, PyMySQL encrypts but accepts any certificate, so
+        # someone in between could pose as the database and collect its password and everybody's data.
+        import certifi
+        options['connect_args'] = {'ssl_ca': certifi.where(), 'ssl_verify_cert': True, 'ssl_verify_identity': True}
+    return options
+
+
 class Config:
     SECRET_KEY = _secret_key
     SQLALCHEMY_DATABASE_URI = database_url or 'sqlite:///system.db'
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    # Hosted MySQL/Postgres (TiDB Serverless) silently drops idle connections: test each one before
-    # use and recycle them before the server's idle timeout, instead of failing the next query.
-    SQLALCHEMY_ENGINE_OPTIONS = {'pool_pre_ping': True, 'pool_recycle': 280} if database_url else {}
+    SQLALCHEMY_ENGINE_OPTIONS = engine_options(database_url)
 
     # Stay logged in on phones. Without an expiry the login cookie only lives for the "browser session",
     # which iOS ends every time the home-screen app is closed. Both cookies renew on each visit,

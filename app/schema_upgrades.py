@@ -206,6 +206,32 @@ PLAYER_ID_INDEXES = ('quest', 'inventory', 'purchase_log', 'daily_snapshot', 'pl
                      'notification', 'push_subscription', 'raid_contribution')
 
 
+# The activity log grows by ~10 rows per player per day and is searched on every page. These serve
+# "this player's <kind> since <date>" and "this player's week" without reading the player's whole past.
+ACTIVITY_INDEXES = {'ix_activity_player_kind_time': ('player_id', 'kind', 'occurred_at'),
+                    'ix_activity_player_week': ('player_id', 'week_start')}
+
+
+def _ensure_index(table, name, columns):
+    """CREATE INDEX unless it exists. Optional, like _ensure_player_id_index."""
+    engine = db.engine
+    inspector = _inspector()
+    if table not in inspector.get_table_names() or name in {ix['name'] for ix in inspector.get_indexes(table)}:
+        return
+    q = '`' if engine.dialect.name in ('mysql', 'mariadb') else '"'
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(f'CREATE INDEX {q}{name}{q} ON {q}{table}{q} ({", ".join(q + c + q for c in columns)})'))
+    except OperationalError as exc:
+        if _denied_detail(exc) is None:
+            raise
+        print(f">> SCHEMA: Not allowed to create index {name} (pages still work, just slower). "
+              f"Run scripts/sql/2026-12-29_audit_mysql.sql as the database admin.", flush=True)
+        return
+    _schema_changed()
+    print(f">> SCHEMA: Created index {name}.", flush=True)
+
+
 def _ensure_player_id_index(table):
     """CREATE INDEX ix_<table>_player_id unless some index already starts with player_id. Optional:
     a database user without the INDEX privilege only gets a warning (see scripts/sql/)."""
@@ -228,6 +254,37 @@ def _ensure_player_id_index(table):
         return
     _schema_changed()
     print(f">> SCHEMA: Indexed {table}.player_id.", flush=True)
+
+
+def _setup_mark():
+    """A fingerprint of everything start-up would check or seed: changes whenever that code does."""
+    import hashlib
+    import os
+    digest = hashlib.sha256()
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in ('models.py', 'schema_upgrades.py', 'services.py'):   # tables, upgrades, titles and shop
+        with open(os.path.join(here, name), 'rb') as f:
+            digest.update(f.read())
+    return f'setup:{digest.hexdigest()[:24]}'
+
+
+def database_is_set_up():
+    """
+    True if this exact version of the code has already prepared this database. On hosts that sleep the
+    app starts several times a day, and the visitor who wakes it waits for ~30 checks otherwise.
+    """
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        with db.engine.connect() as conn:
+            return conn.execute(text('SELECT 1 FROM api_usage WHERE bucket = :b'), {'b': _setup_mark()}).first() is not None
+    except SQLAlchemyError:   # no such table yet (or no connection: the checks will report it properly)
+        return False
+
+
+def mark_database_set_up():
+    with db.engine.begin() as conn:
+        conn.execute(text("DELETE FROM api_usage WHERE bucket LIKE 'setup:%'"))
+        conn.execute(text('INSERT INTO api_usage (bucket, uses) VALUES (:b, 1)'), {'b': _setup_mark()})
 
 
 def run_schema_upgrades():
@@ -289,7 +346,11 @@ def _run_schema_upgrades():
     _add_column('player', 'skill_target_until', 'DATETIME')
     # When the last vacation ended: the next one is 30 days later
     _add_column('player', 'last_vacation_end', 'DATETIME')
+    # Password changes sign out every other device
+    _add_column('player', 'session_version', 'INTEGER DEFAULT 0')
     _normalize_conditions()
     for table in PLAYER_ID_INDEXES:
         _ensure_player_id_index(table)
+    for name, columns in ACTIVITY_INDEXES.items():
+        _ensure_index('activity_event', name, columns)
     _rescale_xp_to_current_curve()

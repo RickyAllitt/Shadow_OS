@@ -7,6 +7,8 @@ RAID_REWARD_XP / RAID_REWARD_COINS and league points. Logs do count toward Life 
 """
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.orm import joinedload, selectinload
+
 from app.extensions import db
 from app.models import ActivityEvent, Kudos, Notification, Player, Quest, Raid, RaidContribution
 
@@ -36,17 +38,30 @@ def _notify(player_id, message, category='info', push_title=None, url='/'):
 
 # ---------------------------------------------------------------- raids
 
+def active_raids(now=None):
+    """Raids still running, soonest deadline first, with their contributions (expired ones are closed)."""
+    now = now or datetime.now(timezone.utc)
+    raids = Raid.query.options(selectinload(Raid.contributions)).filter_by(status='active').order_by(Raid.ends_at).all()
+    expired = [r for r in raids if _utc(r.ends_at) <= now]
+    _fail(expired)
+    return [r for r in raids if r not in expired]
+
+
 def finalize_expired_raids(now=None):
     """Mark active raids past their deadline as failed (lazily, whenever raids are viewed)."""
     now = now or datetime.now(timezone.utc)
     expired = Raid.query.filter(Raid.status == 'active', Raid.ends_at <= now.replace(tzinfo=None)).all()
+    _fail(expired)
+    return expired
+
+
+def _fail(expired):
     for raid in expired:
         raid.status = 'failed'
         for pid in {c.player_id for c in raid.contributions}:
             _notify(pid, f"RAID FAILED: '{raid.title}' ended at {raid.total:g}/{raid.target:g} {raid.unit}.")
     if expired:
         db.session.commit()
-    return expired
 
 
 def create_raid(player, title, unit, target, days, stat='STR'):
@@ -139,13 +154,16 @@ def raid_leaderboard(raid):
 def recent_feats(days=FEAT_WINDOW_DAYS, now=None):
     """S-rank clears (non-penalty) from the last `days` days, newest first."""
     now = now or datetime.now(timezone.utc)
-    events = ActivityEvent.query.filter(
+    events = ActivityEvent.query.options(selectinload(ActivityEvent.kudos), joinedload(ActivityEvent.player)).filter(
         ActivityEvent.kind == 'effort', ActivityEvent.rank == 'S',
         ActivityEvent.occurred_at >= (now - timedelta(days=days)).replace(tzinfo=None),
     ).order_by(ActivityEvent.occurred_at.desc()).all()
+    quest_ids = {e.quest_id for e in events if e.quest_id}
+    quests = {q.id: q for q in db.session.query(Quest.id, Quest.title, Quest.is_daily, Quest.is_penalty).filter(
+        Quest.id.in_(quest_ids))} if quest_ids else {}
     feats = []
     for e in events:
-        quest = db.session.get(Quest, e.quest_id) if e.quest_id else None
+        quest = quests.get(e.quest_id)
         if quest is not None and (quest.is_daily or quest.is_penalty):
             continue
         counts = {}

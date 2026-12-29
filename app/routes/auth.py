@@ -128,11 +128,36 @@ def logout():
     flash('System Access Terminated.', 'success')
     return redirect(url_for('auth.login'))
 
+@bp.route('/change_password', methods=['POST'])
+@login_required
+def change_password():
+    from app import login_guard
+    user = current_user._get_current_object()   # login_user() below needs the player, not the proxy to it
+    new = request.form.get('new_password') or ''
+    if login_guard.is_blocked(user.name):   # a borrowed phone must not become a password guesser
+        flash(f'Too many wrong passwords. Try again in {login_guard.WINDOW_MINUTES} minutes.', 'error')
+    elif not user.check_password(request.form.get('password')):
+        login_guard.record_failure(user.name)
+        flash('Password NOT changed: the current password is wrong.', 'error')
+    elif len(new) < MIN_PASSWORD_LENGTH:
+        flash(f'Password NOT changed: use at least {MIN_PASSWORD_LENGTH} characters.', 'error')
+    elif new != (request.form.get('confirm') or ''):
+        flash('Password NOT changed: the new passwords do not match.', 'error')
+    else:
+        user.set_password(new)
+        user.session_version = (user.session_version or 0) + 1
+        db.session.commit()
+        login_user(user, remember=True)   # this device stays signed in; every other one is signed out
+        flash('Password changed. Every other device has been signed out.', 'success')
+    return redirect(url_for('main.dashboard'))
+
 @bp.route('/delete_account', methods=['POST'])
 @login_required
 def delete_account():
     user = current_user
-    if not user.check_password(request.form.get('password')):
+    from app import login_guard
+    if login_guard.is_blocked(user.name) or not user.check_password(request.form.get('password')):
+        login_guard.record_failure(user.name)
         flash('Account NOT deleted: wrong password.', 'error')
         return redirect(url_for('main.dashboard'))
     db.session.delete(user)

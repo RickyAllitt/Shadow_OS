@@ -1,0 +1,19 @@
+# What the app uses directly. requirements.txt is generated from this: exact versions of these and of
+# everything they need, each with the checksums of its files. See "Updating dependencies" in README.md.
+apscheduler
+certifi
+cryptography
+flask
+flask-login
+flask-sqlalchemy
+flask-wtf
+gunicorn
+jinja2
+markupsafe
+pymysql
+python-dotenv
+pytz
+pywebpush
+requests
+sqlalchemy
+werkzeug

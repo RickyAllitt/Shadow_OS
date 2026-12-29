@@ -135,6 +135,21 @@ def metric_total(player, quest):
     return float(q.scalar())
 
 
+def metric_totals(player, quests):
+    """{quest_id: metric_total} for all the measured quests among `quests`, in one query."""
+    measured = [q for q in quests if q.is_measured]
+    if not measured:
+        return {}
+    amount = db.func.sum(ActivityEvent.value)
+    start = _utc(player.last_daily_reset).replace(tzinfo=None) if player.last_daily_reset else datetime(1970, 1, 1)
+    today = db.func.sum(db.case((ActivityEvent.occurred_at >= start, ActivityEvent.value), else_=0.0))
+    rows = {qid: (float(total or 0), float(since_reset or 0)) for qid, total, since_reset in db.session.query(
+        ActivityEvent.quest_id, amount, today).filter(
+        ActivityEvent.player_id == player.id, ActivityEvent.kind == 'metric',
+        ActivityEvent.quest_id.in_([q.id for q in measured])).group_by(ActivityEvent.quest_id)}
+    return {q.id: rows.get(q.id, (0.0, 0.0))[1 if q.is_daily else 0] for q in measured}
+
+
 def log_metric(player, quest, amount):
     """
     Log an amount toward a measured quest. Updates the progress bar and returns
@@ -149,20 +164,29 @@ def log_metric(player, quest, amount):
     return total, total >= quest.metric_target
 
 
-def metric_history(player, quest, days=30, now=None):
-    """[(date, total)] per game day for the last `days` days (dailies) - for trend charts."""
+def metric_histories(player, quests, days=30, now=None):
+    """{quest_id: [(date, total)]} per game day for the last `days` days - for trend charts. One query."""
     from app.services import get_latest_daily_reset_time, player_tz
+    if not quests:
+        return {}
     tz = player_tz(player)
     now = _utc(now or datetime.now(timezone.utc))
     since = now - timedelta(days=days)
     totals = {}
-    for e in ActivityEvent.query.filter(ActivityEvent.player_id == player.id, ActivityEvent.kind == 'metric',
-                                        ActivityEvent.quest_id == quest.id,
-                                        ActivityEvent.occurred_at >= since.replace(tzinfo=None)):
-        day = get_latest_daily_reset_time(_utc(e.occurred_at), tz).date()
-        totals[day] = totals.get(day, 0.0) + (e.value or 0)
+    for quest_id, at, value in db.session.query(
+            ActivityEvent.quest_id, ActivityEvent.occurred_at, ActivityEvent.value).filter(
+            ActivityEvent.player_id == player.id, ActivityEvent.kind == 'metric',
+            ActivityEvent.quest_id.in_([q.id for q in quests]),
+            ActivityEvent.occurred_at >= since.replace(tzinfo=None)):
+        key = (quest_id, get_latest_daily_reset_time(_utc(at), tz).date())
+        totals[key] = totals.get(key, 0.0) + (value or 0)
     today = get_latest_daily_reset_time(now, tz).date()
-    return [(d, round(totals.get(d, 0.0), 2)) for d in (today - timedelta(days=i) for i in range(days - 1, -1, -1))]
+    dates = [today - timedelta(days=i) for i in range(days - 1, -1, -1)]
+    return {q.id: [(d, round(totals.get((q.id, d), 0.0), 2)) for d in dates] for q in quests}
+
+
+def metric_history(player, quest, days=30, now=None):
+    return metric_histories(player, [quest], days, now)[quest.id]
 
 
 def format_amount(value):
@@ -197,22 +221,26 @@ def weekly_report(player, week=None, now=None):
     duel = None
     if player.rivalry:
         rival = player.rivalry.rival
-        mine, theirs = league.weekly_points(player.id, week), league.weekly_points(rival.id, week)
+        points = {r['player'].id: r['points'] for r in table}
+        mine, theirs = points.get(player.id, 0.0), points.get(rival.id, 0.0)
         duel = {'rival': rival, 'me': mine, 'them': theirs,
                 'result': 'WON' if mine > theirs else 'LOST' if theirs > mine else 'DRAW'}
 
     # For the week in progress, measure "now" rather than decaying toward a future week end
-    balance_end, balance_start = area_scores(player, min(week_end, now)), area_scores(player, week_begin)
+    until = min(week_end, now)
+    effort = _effort_rows(player, week_begin - timedelta(days=WINDOW_DAYS), until)   # one query for both dates
+    balance_end, balance_start = area_scores(player, until, effort), area_scores(player, week_begin, effort)
     areas = [{'code': a, 'name': AREA_NAMES[a], 'start': balance_start[a], 'end': balance_end[a],
               'change': balance_end[a] - balance_start[a]} for a in AREAS]
     weakest = min(areas, key=lambda x: x['end'])
 
     measures = []
-    for q in Quest.query.filter(Quest.player_id == player.id, Quest.metric_target.isnot(None)).all():
-        if not q.is_measured:
-            continue
+    measured = [q for q in Quest.query.filter(Quest.player_id == player.id, Quest.metric_target.isnot(None))
+                if q.is_measured]
+    histories = metric_histories(player, [q for q in measured if q.is_daily], days=7, now=week_end - timedelta(seconds=1))
+    for q in measured:
         logged = [e for e in by_kind.get('metric', []) if e.quest_id == q.id]
-        history = metric_history(player, q, days=7, now=week_end - timedelta(seconds=1)) if q.is_daily else []
+        history = histories.get(q.id, [])
         measures.append({
             'quest': q,
             'total': round(sum(e.value or 0 for e in logged), 2),
@@ -221,7 +249,7 @@ def weekly_report(player, week=None, now=None):
 
     return {
         'week_start': week, 'week_end': week_end, 'is_current': week == league.week_start_for(now),
-        'points': league.weekly_points(player.id, week),
+        'points': round(sum(e.points or 0 for e in events), 1),
         'placing': placing['position'] if placing and placing['points'] > 0 else None,
         'competitors': len(scored),
         'winner': scored[0]['player'] if scored else None,

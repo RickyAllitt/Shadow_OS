@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytz
 import pytest
-from flask_apscheduler import APScheduler
+from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import event
 
 from app import league, tasks
@@ -210,7 +210,7 @@ def test_minute_job_asks_only_when_a_rest_is_over(app, queries, tmp_path, monkey
 # --- scheduler start-up ---
 
 def test_scheduler_not_started_in_tests_or_when_disabled(app, monkeypatch):
-    s = APScheduler()
+    s = BackgroundScheduler(timezone='UTC')
     assert tasks.register_background_jobs(app, s) is False  # TESTING
     app.config['TESTING'] = False
     monkeypatch.setenv('SCHEDULER_ENABLED', '0')
@@ -226,7 +226,7 @@ def test_scheduler_registers_tick(app, monkeypatch, tmp_path):
     app.config['TESTING'] = False
     monkeypatch.setenv('SCHEDULER_LOCK_FILE', str(tmp_path / 'lock'))
     monkeypatch.setattr(tasks, '_lock_handle', None)
-    s = APScheduler()
+    s = BackgroundScheduler(timezone='UTC')
     try:
         assert tasks.register_background_jobs(app, s) is True
         job = s.get_job('due_tasks')

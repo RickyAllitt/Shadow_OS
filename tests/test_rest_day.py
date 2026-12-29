@@ -124,16 +124,20 @@ def test_other_days_still_count(app):
 
 # ---------------------------------------------------------------- league rate & reminders
 
+def _daily_rate(player, week, now):
+    return next(r['daily_rate'] for r in league.standings(week, now) if r['player'].id == player.id)
+
+
 def test_unfinished_rest_day_not_in_daily_rate(app):
     p = player()
     db.session.add(Quest(title='D', is_daily=True, player=p)); db.session.commit()
     now = datetime.now(timezone.utc)
     week = league.week_start_for(now)
-    assert league._daily_rate(p, week, now) == 0                   # today unfinished = 0/1
+    assert _daily_rate(p, week, now) == 0                   # today unfinished = 0/1
     p.rest_weekday = R.game_today(p, now).weekday(); db.session.commit()
-    assert league._daily_rate(p, week, now) == 0                   # today not counted at all (0 days -> 0)
+    assert _daily_rate(p, week, now) == 0                   # today not counted at all (0 days -> 0)
     league.record(p, 'daily_result', success=True); db.session.commit()
-    assert league._daily_rate(p, week, now) == 100                 # 1/1, the rest day doesn't drag it down
+    assert _daily_rate(p, week, now) == 100                 # 1/1, the rest day doesn't drag it down
 
 
 def test_no_reminder_on_rest_day(app):

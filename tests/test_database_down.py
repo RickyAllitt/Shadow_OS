@@ -35,7 +35,9 @@ def test_login_says_the_database_is_down(client, database_down):
 
 
 def test_logged_in_pages_and_api_say_so_too(auth_client, app, request):
+    from flask import g
     db.session.remove()
+    g.pop('_login_user', None)   # tests share one app context; a real visit loads the player afresh
     request.getfixturevalue('database_down')
     assert b'SYSTEM DOWN' in auth_client.get('/').data
     r = auth_client.get('/api/notifications/all')

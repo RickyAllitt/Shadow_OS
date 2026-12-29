@@ -6,23 +6,22 @@ from app.models import Player, Quest, RewardItem, QuestComment, PurchaseLog, Inv
 from app.services import (check_weekly_reset, check_daily_reset, get_categorized_quests, 
                           process_quest_completion, 
                           calculate_total_stats, extract_shadow, start_vacation, end_vacation, allocate_attributes,
-                          normalize_stat, check_title_unlocks, get_arise_candidates,
+                          normalize_stat, check_title_unlocks, unlocked_title_ids, title_catalog, get_arise_candidates,
                           xp_multiplier, coin_multiplier, CONDITION_WELL_RESTED, CONDITION_NORMAL,
                           CONDITION_TIRED)
 from datetime import datetime, timedelta, timezone
 
 def parse_datetime_input(dt_str):
-    if not dt_str:
-        return None
-    try:
-        # Try datetime-local format ('2023-10-25T14:30')
-        return datetime.strptime(dt_str, '%Y-%m-%dT%H:%M')
-    except ValueError:
+    """A date ('2023-10-25') or datetime-local ('2023-10-25T14:30') field; None if blank or nonsense."""
+    for fmt in ('%Y-%m-%dT%H:%M', '%Y-%m-%d'):
         try:
-            # Fallback to pure date format ('2023-10-25')
-            return datetime.strptime(dt_str, '%Y-%m-%d')
+            value = datetime.strptime(dt_str or '', fmt)
         except ValueError:
-            return None
+            continue
+        return value if 1970 <= value.year <= 2200 else None   # outside, databases and time zones give up
+    return None
+
+MAX_TEXT = 5000   # longest description or comment kept
 
 VALID_RANKS = ('E', 'D', 'C', 'B', 'A', 'S')
 
@@ -35,6 +34,15 @@ def parse_priority(value, default=4):
         return min(4, max(1, int(value)))
     except (TypeError, ValueError):
         return default
+
+def parse_id(value):
+    """An id sent in a form, or None if it can't be one."""
+    from app import MAX_ID
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if 0 < number <= MAX_ID else None
 
 def parse_metric_fields(form):
     """(target, unit) for a measured quest, or (None, None) when left blank / invalid."""
@@ -95,25 +103,33 @@ def dashboard():
     if not player.setup_complete:
         return redirect(url_for('main.setup_page'))
 
+    # Every query below is a round trip to the database (and is billed), so each thing is asked for
+    # once and shared by the panels that need it.
+
     # Catch up on titles earned outside a level-up (streaks, stats, coins)
-    for name in check_title_unlocks(player):
+    title_ids = unlocked_title_ids(player)
+    for name in check_title_unlocks(player, title_ids):
         flash(f"TITLE UNLOCKED: {name}", "system_popup")
 
     # Gates, Red Gates, Rank Assessments and the Second Awakening
     from app import gates as gate_engine
-    for msg in gate_engine.refresh(player):
+    msgs, gate_cards = gate_engine.refresh_with_cards(player)
+    for msg in msgs:
         flash(msg, "system_popup")
 
-    # Once a week: how last week's league ended
     from app import league, kpi, social
-    social.finalize_expired_raids()
-    results = league.weekly_results_message(player)
+    active_raids = social.active_raids()
+    rivalry = player.rivalry
+    week = league.week_start_for()
+    tally = league.week_tally([player.id] + ([rivalry.rival_id] if rivalry else []), week)
+    # Once a week: how last week's league ended
+    results = league.weekly_results_message(player, seen=tally[player.id]['seen'])
     if results:
         flash(results, "system_popup")
 
-    # Loaded after every step above that commits: a commit expires loaded objects, and each expired
-    # quest would then be re-fetched with its own query while the page renders.
     dailies, scheduled, backlog = get_categorized_quests(player.id)
+    quests = dailies + scheduled + backlog
+    open_quests = [q for q in scheduled + backlog if not q.is_penalty]
 
     # Calculate Total Stats (Base + Equipment + Debuffs)
     total_stats = calculate_total_stats(player)
@@ -132,22 +148,20 @@ def dashboard():
                            vacation_choices=[] if player.is_on_vacation else vacation_choices(player),
                            dailies=dailies, scheduled=scheduled, backlog=backlog,
                            arise_candidates=arise_candidates, arise_quest=arise_quest,
-                           all_titles=Title.query.order_by(Title.id).all(),
-                           duel=league.rival_summary(player),
-                           active_raids=Raid.query.filter_by(status='active').order_by(Raid.ends_at).limit(3).all(),
+                           all_titles=title_catalog(), unlocked_ids=title_ids,
+                           duel=league.rival_summary(player, tally=tally, my_dailies=dailies),
+                           active_raids=active_raids[:3],
                            balance=kpi.life_balance(player),
-                           metric_totals={q.id: kpi.metric_total(player, q)
-                                          for q in dailies + scheduled + backlog if q.is_measured},
+                           metric_totals=kpi.metric_totals(player, quests),
                            fmt=kpi.format_amount,
-                           rank_slots=league.rank_slots_left(player),
+                           rank_slots=league.rank_slots_left(player, tally[player.id]['claims']),
                            rank_caps=league.WEEKLY_RANK_CAPS,
                            skill=skill,
-                           skill_targets=(progression.eligible_targets(player)
+                           skill_targets=(progression.eligible_targets(player, quests=open_quests)
                                           if skill and skill['line'] == 'Assassin' and skill['ready'] else []),
                            rest=rest_day.status(player),
                            road=progression.next_milestone(player),
-                           gate_cards=[(g, gate_engine.progress(g)) for g in gate_engine.visible_gates(player)],
-                           shadow_info=shadow_info(player))
+                           gate_cards=gate_cards, shadow_info=shadow_info(player, quests))
 
 from app.ai_guardian import TheArchitect
 from app import progression, rest_day
@@ -157,7 +171,7 @@ from app.league import claim_rank, daily_rank
 @login_required
 def add_quest():
     title = (request.form.get('title') or '').strip()
-    description = request.form.get('description')
+    description = (request.form.get('description') or '')[:MAX_TEXT] or None
     rank = request.form.get('rank')
 
     if not title:
@@ -294,8 +308,7 @@ def complete_quest(id):
         from app.league import DAILY_XP_CAP
         parts.append(f"daily XP limit reached ({DAILY_XP_CAP}/day)")
     if quest.is_daily and not daily_bonus:
-        dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all()
-        parts.append(f"Dailies {sum(q.is_completed for q in dailies)}/{len(dailies)}")
+        parts.append("Dailies {}/{}".format(*player.dailies_done))
 
     flash(" | ".join(parts), "quest_complete")
     
@@ -429,6 +442,10 @@ def calendar_view(year=None, month=None):
     if year is None: year = now.year
     if month is None: month = now.month
     
+    if not 1970 <= year <= 2200:   # beyond what the date functions (and anyone's plans) can handle
+        flash("That date is out of range.", "error")
+        return redirect(url_for('main.calendar_view'))
+
     # Adjust for month overflow/underflow (simple navigation logic)
     if month > 12:
         month = 1
@@ -495,10 +512,14 @@ def leaderboard():
     from app import league, social
     view = 'all' if request.args.get('view') == 'all' else 'week'
     week = league.week_start_for()
-    all_time = Player.query.order_by(Player.level.desc(), Player.xp.desc()).limit(20).all()
-    last_week = [r for r in league.standings(week - timedelta(days=7)) if r['points'] > 0]
-    return render_template('leaderboard.html', view=view, leaderboard=all_time,
-                           weekly=league.standings(week), week_start=week,
+    all_time, weekly, last_week = [], [], []
+    if view == 'all':   # each tab only loads its own table
+        all_time = Player.query.order_by(Player.level.desc(), Player.xp.desc()).limit(20).all()
+    else:
+        hunters = Player.query.filter_by(setup_complete=True).all()
+        weekly = league.standings(week, players=hunters)
+        last_week = [r for r in league.standings(week - timedelta(days=7), players=hunters) if r['points'] > 0]
+    return render_template('leaderboard.html', view=view, leaderboard=all_time, weekly=weekly, week_start=week,
                            week_ends=league.week_ends_at(week),
                            last_champion=last_week[0] if last_week else None,
                            rival_id=current_user.rivalry.rival_id if current_user.rivalry else None,
@@ -512,9 +533,10 @@ def leaderboard():
 def raids():
     from app import social
     from app.models import Raid
-    social.finalize_expired_raids()
-    active = Raid.query.filter_by(status='active').order_by(Raid.ends_at).all()
-    past = Raid.query.filter(Raid.status != 'active').order_by(Raid.created_at.desc()).limit(20).all()
+    from sqlalchemy.orm import selectinload
+    active = social.active_raids()
+    past = Raid.query.options(selectinload(Raid.contributions)).filter(Raid.status != 'active') \
+        .order_by(Raid.created_at.desc()).limit(20).all()
     return render_template('raids.html', active=active, past=past, max_active=social.MAX_ACTIVE_RAIDS,
                            max_days=social.MAX_RAID_DAYS, reward_xp=social.RAID_REWARD_XP,
                            reward_coins=social.RAID_REWARD_COINS, rewards_per_week=social.RAID_REWARDS_PER_WEEK)
@@ -621,12 +643,18 @@ def public_profile(player_id):
         
     return render_template('public_profile.html', player=player)
 
+LOG_PAGE_SIZE = 50
+
+
 @bp.route('/log')
 @login_required
 def history_log():
-    # Fetch all completed quests, ordered by most recent
-    history = Quest.query.filter_by(player_id=current_user.id, is_completed=True).order_by(Quest.completed_at.desc()).all()
-    return render_template('log.html', history=history)
+    """Completed quests, newest first, a page at a time (a year of dailies is hundreds of rows)."""
+    page = max(1, min(request.args.get('page', 1, type=int), 100_000))
+    history = Quest.query.filter_by(player_id=current_user.id, is_completed=True).order_by(
+        Quest.completed_at.desc(), Quest.id.desc()).offset((page - 1) * LOG_PAGE_SIZE).limit(LOG_PAGE_SIZE + 1).all()
+    return render_template('log.html', history=history[:LOG_PAGE_SIZE], page=page,
+                           has_older=len(history) > LOG_PAGE_SIZE)
 
 @bp.route('/track_sleep', methods=['POST'])
 @login_required
@@ -809,20 +837,20 @@ def edit_quest(id):
 
         # Non-restricted updates (ALWAYS updated, free even for dailies)
         if new_description is not None:
-            quest.description = new_description
+            quest.description = new_description[:MAX_TEXT]
         if 'metric_target' in request.form:
             quest.metric_target, quest.metric_unit = parse_metric_fields(request.form)
 
         try:
              # Default to current progress if not provided
-             quest.progress = int(request.form.get('progress', quest.progress))
-        except ValueError:
+             quest.progress = max(0, min(100, int(request.form.get('progress', quest.progress))))
+        except (ValueError, TypeError):
              pass
              
         # New Comment
         new_comment_text = request.form.get('new_comment')
         if new_comment_text and new_comment_text.strip():
-            comment = QuestComment(content=new_comment_text.strip(), quest_id=quest.id)
+            comment = QuestComment(content=new_comment_text.strip()[:MAX_TEXT], quest_id=quest.id)
             db.session.add(comment)
         
         # XP is scaled from rank + level at completion time
@@ -934,13 +962,13 @@ def equip_title_route(title_id):
 @login_required
 def use_class_skill():
     from app.progression import use_skill
-    ok, msg = use_skill(current_user, target_id=request.form.get('target_id'))
+    ok, msg = use_skill(current_user, target_id=parse_id(request.form.get('target_id')))
     flash(msg, "system_popup" if ok else "error")
     return _back()
 
 
-def shadow_info(player):
-    """Shadow Army panel data: grade, kills, next promotion and assignable quests."""
+def shadow_info(player, quests):
+    """Shadow Army panel data: grade, kills, next promotion and assignable quests (from the dashboard's)."""
     from app import shadows
     from app.progression import effective_level
     rows = []
@@ -949,10 +977,8 @@ def shadow_info(player):
         rows.append({'shadow': sh, 'grade': shadows.grade_name(sh), 'kills': sh.kills or 0,
                      'next': nxt, 'weight': shadows.buff_weight(sh)})
     # Open non-penalty quests (dailies first), plus completed dailies (they reopen tomorrow)
-    quests = Quest.query.filter(Quest.player_id == player.id, or_(
-        db.and_(Quest.is_penalty.is_(False), Quest.is_completed.is_(False)),
-        db.and_(Quest.is_daily.is_(True), Quest.is_completed.is_(True)))).order_by(
-        Quest.is_completed, Quest.is_daily.desc(), Quest.title).all()
+    quests = sorted((q for q in quests if q.is_daily or not q.is_penalty),
+                    key=lambda q: (bool(q.is_completed), not q.is_daily, q.title.lower()))
     return {'rows': rows, 'can_command': effective_level(player) >= shadows.SHADOW_LEVEL,
             'level': shadows.SHADOW_LEVEL, 'quests': {q.id: q for q in quests}}
 
@@ -1009,7 +1035,7 @@ def claim_gate(gate_id):
 @login_required
 def assign_shadow(shadow_id):
     from app import shadows
-    quest_id = request.form.get('quest_id', type=int)
+    quest_id = parse_id(request.form.get('quest_id'))
     ok, msg = shadows.assign(current_user, shadow_id, quest_id)
     flash(msg, "success" if ok else "error")
     return _back()
@@ -1320,27 +1346,21 @@ def arise_route(quest_id):
 @bp.route('/analytics')
 @login_required
 def analytics():
-    # Fetch snapshots
-    # The newest 30 days, oldest first (asc + limit took the FIRST 30 days ever, so the chart froze after a month)
-    snapshots = DailySnapshot.query.filter_by(player_id=current_user.id).order_by(DailySnapshot.date.desc()).limit(30).all()[::-1]
-    
-    # Heatmap Data (Last 365 Days)
+    # Heatmap: the last 365 days, oldest first
     one_year_ago = datetime.now(timezone.utc).date() - timedelta(days=365)
-    year_snapshots = DailySnapshot.query.filter(
-        DailySnapshot.player_id == current_user.id,
-        DailySnapshot.date >= one_year_ago
-    ).all()
+    year_snapshots = db.session.query(DailySnapshot.date, DailySnapshot.quests_completed, DailySnapshot.total_stats,
+                                      DailySnapshot.level).filter(
+        DailySnapshot.player_id == current_user.id, DailySnapshot.date >= one_year_ago
+    ).order_by(DailySnapshot.date).all()
     activity_map = {s.date.strftime('%Y-%m-%d'): s.quests_completed for s in year_snapshots}
+    snapshots = year_snapshots[-30:]   # the charts: the newest 30 days
     
     # Prepare data for Chart.js
     dates = [s.date.strftime('%d/%m') for s in snapshots]
     
     # Growth metric: Total Stats (Sum of all attributes) - Shows daily effort better than Level
     growth_data = [s.total_stats for s in snapshots]
-    if not growth_data and current_user.snapshots:
-         # Fallback if snapshots exist but are empty for some reason
-         growth_data = [s.level for s in snapshots]
-         
+
     # If no snapshots yet, provide current state as a single point
     if not snapshots:
         dates = [datetime.now().strftime('%d/%m')]
@@ -1354,13 +1374,12 @@ def analytics():
     effort = kpi._effort_rows(current_user, month_ago - timedelta(days=kpi.WINDOW_DAYS), now_utc)  # both windows
     balance_now = kpi.area_scores(current_user, now_utc, effort)
     balance_month_ago = kpi.area_scores(current_user, month_ago, effort)
-    measures = []
-    for q in Quest.query.filter(Quest.player_id == current_user.id, Quest.metric_target.isnot(None)).order_by(Quest.id):
-        if q.is_measured:
-            history = kpi.metric_history(current_user, q, days=30, now=now_utc)
-            measures.append({'id': q.id, 'title': q.title, 'unit': q.metric_unit, 'target': q.metric_target,
-                             'daily': q.is_daily, 'labels': [d.strftime('%d/%m') for d, _ in history],
-                             'values': [v for _, v in history]})
+    measured = [q for q in Quest.query.filter(Quest.player_id == current_user.id, Quest.metric_target.isnot(None))
+                .order_by(Quest.id) if q.is_measured]
+    histories = kpi.metric_histories(current_user, measured, days=30, now=now_utc)
+    measures = [{'id': q.id, 'title': q.title, 'unit': q.metric_unit, 'target': q.metric_target, 'daily': q.is_daily,
+                 'labels': [d.strftime('%d/%m') for d, _ in histories[q.id]],
+                 'values': [v for _, v in histories[q.id]]} for q in measured]
 
     return render_template('analytics.html', dates=dates, growth_data=growth_data, activity_map=activity_map,
                            areas=list(kpi.AREAS), balance_now=[balance_now[a] for a in kpi.AREAS],
@@ -1377,6 +1396,8 @@ def weekly_report(week=None):
     try:
         week_start = league.week_start_for(datetime.strptime(week, '%Y-%m-%d') + timedelta(hours=12)) if week \
             else current_week - timedelta(days=7)
+        if not 1970 < week_start.year < 2200:
+            raise ValueError(week)
     except ValueError:
         flash("Unknown week.", "error")
         return redirect(url_for('main.weekly_report'))
@@ -1651,7 +1672,7 @@ def setup_page():
                 flash(note, "system_popup")
             quest = Quest(
                 title=q_data['title'][:100],
-                description=q_data['desc'],
+                description=(q_data['desc'] or '')[:MAX_TEXT] or None,
                 rank=rank,
                 rank_reviewed=reviewed,
                 xp_reward=0,  # legacy field: XP comes from the rank at completion
@@ -1663,7 +1684,7 @@ def setup_page():
             
         # Update Player
         current_user.penalty_description = penalty.strip()[:255]
-        current_user.penalty_detail = request.form.get('penalty_detail')
+        current_user.penalty_detail = (request.form.get('penalty_detail') or '')[:MAX_TEXT] or None
         current_user.setup_complete = True
         
         db.session.commit()
@@ -1702,19 +1723,27 @@ def end_vacation_route():
 
 # --- NOTIFICATION API ---
 
+def notifications_data(player, unread_only=False):
+    rows = db.session.query(Notification.id, Notification.message, Notification.category, Notification.is_read,
+                            Notification.created_at).filter_by(player_id=player.id)
+    if unread_only:
+        rows = rows.filter_by(is_read=False)
+    return [{'id': n.id, 'message': n.message, 'category': n.category, 'is_read': n.is_read,
+             'created_at': n.created_at.isoformat()}
+            for n in rows.order_by(Notification.created_at.desc()).limit(50)]
+
+
+@bp.app_context_processor
+def _unread_alerts():
+    """unread_alerts() in the layout: each page carries its own alerts, saving a request per page view."""
+    return {'unread_alerts': lambda: notifications_data(current_user, unread_only=True)}
+
+
 @bp.route('/api/notifications/all')
 @login_required
 def get_all_notifications():
-    # Fetch all recent notifications for the Inbox
-    notifs = Notification.query.filter_by(player_id=current_user.id).order_by(Notification.created_at.desc()).limit(50).all()
-    data = [{
-        'id': n.id,
-        'message': n.message,
-        'category': n.category,
-        'is_read': n.is_read,
-        'created_at': n.created_at.isoformat()
-    } for n in notifs]
-    return jsonify(data)
+    """The inbox (newest 50). ?unread=1: only the unread ones, for the badge."""
+    return jsonify(notifications_data(current_user, unread_only=request.args.get('unread') == '1'))
 
 @bp.route('/api/notifications/mark_read', methods=['POST'])
 @login_required
@@ -1835,6 +1864,9 @@ PUSH_SERVICE_HOSTS = ('fcm.googleapis.com', 'android.googleapis.com',        # C
                       'notify.windows.com')                                 # Edge on Windows
 
 
+MAX_PUSH_DEVICES = 10
+
+
 def is_push_service_url(url):
     from urllib.parse import urlsplit
     try:
@@ -1878,6 +1910,11 @@ def subscribe_push():
             auth=auth
         )
         db.session.add(new_sub)
+        # Each push goes to every device, one after the other: keep only the newest ones
+        old = PushSubscription.query.filter_by(player_id=current_user.id).order_by(PushSubscription.id.desc()) \
+            .offset(MAX_PUSH_DEVICES).limit(100).all()
+        for sub in old:
+            db.session.delete(sub)
         db.session.commit()
 
     return jsonify({'success': True})

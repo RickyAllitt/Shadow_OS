@@ -86,10 +86,20 @@
             {% endfor %}
         </tbody>
     </table>
-    {% else %}
+    {% elif page == 1 %}
     <div class="log-div-entries-log">
         NO ENTRIES IN LOG. START YOUR JOURNEY.
     </div>
+    {% else %}
+    <div class="log-div-entries-log">NOTHING OLDER.</div>
+    {% endif %}
+
+    {% if page > 1 or has_older %}
+    <nav class="log-pages" aria-label="History pages">
+        {% if page > 1 %}<a class="btn-small" href="{{ url_for('main.history_log', page=page - 1) }}" rel="prev">← NEWER</a>{% endif %}
+        <span class="u-color-muted u-font-small">PAGE {{ page }}</span>
+        {% if has_older %}<a class="btn-small" href="{{ url_for('main.history_log', page=page + 1) }}" rel="next">OLDER →</a>{% endif %}
+    </nav>
     {% endif %}
 
 </div>

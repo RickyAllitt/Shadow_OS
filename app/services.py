@@ -70,8 +70,34 @@ def describe_title_buff(buff):
         parts.append(f"{_STAT_LABELS.get(field, field.upper())} +{value}")
     return ", ".join(parts) or None
 
+def title_catalog():
+    """
+    Every title as plain rows (id, name, description, buff_description, unlock_condition, unlock_value),
+    in id order. Titles only change when the app starts (seed_titles), so they're read once and kept:
+    each query is a round trip to the database, and every page needs them.
+    """
+    from flask import current_app
+    rows = current_app.extensions.get('title_catalog')
+    if rows is None:
+        rows = db.session.query(Title.id, Title.name, Title.description, Title.buff_description,
+                                Title.unlock_condition, Title.unlock_value).order_by(Title.id).all()
+        if rows:
+            current_app.extensions['title_catalog'] = rows
+    return rows
+
+
+def _forget_titles(*_):
+    from flask import current_app, has_app_context
+    if has_app_context():
+        current_app.extensions.pop('title_catalog', None)
+
+
+for _change in ('after_insert', 'after_update', 'after_delete'):
+    db.event.listen(Title, _change, _forget_titles)
+
+
 def active_title_buff(player):
-    title = player.current_title
+    title = player.equipped_title
     return _TITLE_BUFFS.get(title.name, {}) if title else {}
 
 def xp_multiplier(player):
@@ -252,8 +278,14 @@ def check_weekly_reset(player):
 
 import os
 import json
-from pywebpush import webpush, WebPushException
 from app.models import PushSubscription
+
+
+def webpush(**kwargs):
+    """pywebpush, imported when first used: it pulls in aiohttp, a fifth of the app's start-up time."""
+    from pywebpush import webpush as send
+    return send(**kwargs)
+
 
 def _vapid():
     """The server's VAPID signing key (raw base64url, DER or PEM in VAPID_PRIVATE_KEY), or None."""
@@ -337,7 +369,12 @@ def trigger_push_notification(player_id, title, message, url="/", log_failures=T
                 requests_session=_push_session(),
             )
             result['sent'] += 1
-        except WebPushException as ex:
+        except Exception as ex:
+            from pywebpush import WebPushException
+            if not isinstance(ex, WebPushException):
+                result['errors'].append(f"unexpected: {ex.__class__.__name__}")
+                print(">> Unexpected Web Push Error:", ex)
+                continue
             status = getattr(ex.response, 'status_code', None)
             service = sub.endpoint.split('/')[2] if sub.endpoint.count('/') >= 2 else 'push service'
             result['errors'].append(f"{service}: {status or 'error'}")
@@ -346,9 +383,6 @@ def trigger_push_notification(player_id, title, message, url="/", log_failures=T
             if status in (404, 410):
                 db.session.delete(sub)
                 db.session.commit()
-        except Exception as e:
-            result['errors'].append(f"unexpected: {e.__class__.__name__}")
-            print(">> Unexpected Web Push Error:", e)
 
     if result['errors'] and log_failures:
         db.session.add(Notification(
@@ -579,12 +613,13 @@ def process_quest_completion(player, quest):
     # Dailies earn their rank XP (so every daily counts) but no Gold/Coins: those come from the
     # all-dailies bonus. Their XP (and league points) count up to DAILY_XP_CAP per day, so stacking
     # many easy dailies can't inflate progress. Penalty quests give nothing: they only clear the penalty.
+    dailies = None
     if quest.is_daily:
         base_gold = base_coins = 0
         from app.league import DAILY_XP_CAP
-        earned_today = sum(RANK_XP.get(q.rank, 0) for q in Quest.query.filter(
-            Quest.player_id == player.id, Quest.is_daily.is_(True), Quest.is_completed.is_(True),
-            Quest.id != quest.id))
+        dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all()   # also used for the bonus below
+        player.dailies_done = (sum(1 for q in dailies if q.is_completed), len(dailies))  # transient, for the message
+        earned_today = sum(RANK_XP.get(q.rank, 0) for q in dailies if q.is_completed and q.id != quest.id)
         room = max(0, DAILY_XP_CAP - earned_today)
         base_xp, league_xp = min(base_xp, room), min(league_xp, room)
         player.daily_xp_capped = room < RANK_XP.get(quest.rank, 0)  # transient, for the message
@@ -652,7 +687,7 @@ def process_quest_completion(player, quest):
     # 3. Daily Completion Bonus (+100 Gold + 50 XP)
     daily_bonus = False
     if quest.is_daily:
-        daily_bonus = _check_and_apply_daily_bonus(player)
+        daily_bonus = _check_and_apply_daily_bonus(player, dailies)
 
     # 4. Level Up Logic (Moved after all XP gains)
     initial_level = player.level
@@ -732,10 +767,11 @@ def _apply_quest_stat_reward(player, quest):
     elif stat == 'VIT': player.vitality += amount
     elif stat == 'SNS': player.sense += amount
 
-def _check_and_apply_daily_bonus(player):
+def _check_and_apply_daily_bonus(player, dailies=None):
     """Checks if all dailies are done. Applies bonus if eligible. Clears penalty if active."""
     # Check if ALL dailies are now completed
-    dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all()
+    if dailies is None:
+        dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all()
     all_completed = all(q.is_completed for q in dailies)
     
     bonus_granted = False
@@ -1090,8 +1126,14 @@ def get_categorized_quests(player_id):
     Fetches and categorizes quests for the dashboard.
     Returns: (dailies, scheduled, backlog)
     """
-    all_quests = Quest.query.filter_by(player_id=player_id).all()
-    
+    # Only what the dashboard shows. Loading every quest ever completed made each visit slower and
+    # costlier (the database bills the bytes it sends) the longer someone played.
+    return categorize_quests(Quest.query.filter(
+        Quest.player_id == player_id, db.or_(Quest.is_completed.is_(False), Quest.is_daily.is_(True))).all())
+
+
+def categorize_quests(all_quests):
+    """(dailies, scheduled, backlog) from quests already loaded; finished one-offs are left out."""
     dailies = []
     scheduled = []
     backlog = []
@@ -1127,21 +1169,27 @@ def get_categorized_quests(player_id):
     
     return dailies, scheduled, backlog
 
-def check_title_unlocks(player):
-    """ Checks and unlocks titles based on player stats/milestones. """
-    # 1. Get all titles NOT yet unlocked by player
-    # subquery for titles player uses
-    unlocked_ids = [t.title_id for t in player.unlocked_titles]
-    potential_titles = Title.query.filter(Title.id.notin_(unlocked_ids)).all()
+def unlocked_title_ids(player):
+    return {title_id for (title_id,) in db.session.query(PlayerTitle.title_id).filter_by(player_id=player.id)}
+
+
+def check_title_unlocks(player, unlocked_ids=None):
+    """
+    Checks and unlocks titles based on player stats/milestones. Pass `unlocked_ids` (a set, from
+    unlocked_title_ids) to reuse it: newly unlocked titles are added to it.
+    """
+    if unlocked_ids is None:
+        unlocked_ids = unlocked_title_ids(player)
+    potential_titles = [t for t in title_catalog() if t.id not in unlocked_ids]
     
     new_unlocks = []
-    cleared = {}   # gate counts, queried once per kind however many gate titles there are
+    cleared = {}   # claimed gates per kind, in one query however many gate titles there are
 
     def gates_cleared(kinds):
-        if kinds not in cleared:
-            from app.gates import cleared_count
-            cleared[kinds] = cleared_count(player, kinds)
-        return cleared[kinds]
+        if not cleared:
+            from app.gates import cleared_counts
+            cleared.update(cleared_counts(player), loaded=True)
+        return sum(cleared.get(kind, 0) for kind in kinds)
 
     for t in potential_titles:
         unlocked = False
@@ -1187,11 +1235,11 @@ def check_title_unlocks(player):
             unlocked = (player.hardcore_best or 0) >= t.unlock_value
                 
         if unlocked:
-            assoc = PlayerTitle(player=player, title=t)
-            db.session.add(assoc)
+            db.session.add(PlayerTitle(player_id=player.id, title_id=t.id))
+            unlocked_ids.add(t.id)
             new_unlocks.append(t.name)
-            if player.current_title is None:
-                player.current_title = t  # Auto-equip the first title earned
+            if player.equipped_title is None:
+                player.current_title_id = t.id  # Auto-equip the first title earned
 
     if new_unlocks:
         # Transient (not persisted): routes read this to announce unlocks
@@ -1352,11 +1400,13 @@ def extract_shadow(player, quest_id):
     return True, f"ARISE! {quest.title} has joined your army."
 
 def get_arise_candidates(player):
-    """Completed S-Rank (non-penalty) quests that have not been extracted yet."""
+    """Completed S-Rank (non-penalty) quests that have not been extracted yet: rows with id and title."""
     extracted = {s.original_quest_name for s in player.shadows}
-    quests = Quest.query.filter_by(player_id=player.id, rank='S', is_completed=True,
-                                   is_penalty=False, is_daily=False).all()
-    return [q for q in quests if q.title not in extracted]
+    rows = db.session.query(Quest.id, Quest.title).filter_by(
+        player_id=player.id, rank='S', is_completed=True, is_penalty=False, is_daily=False)
+    if extracted:
+        rows = rows.filter(Quest.title.notin_(extracted))
+    return [q for q in rows if q.title not in extracted]   # again: MySQL compares without case
 
 def allocate_attributes(player, distribution):
     """
@@ -1544,8 +1594,9 @@ def vacation_end_for(player, days, now=None):
     """A vacation of `days` covers today plus `days - 1` more game days: it ends at the daily reset
     (01:00 local) that starts day `days + 1`, so the player comes back to a fresh day."""
     tz = player_tz(player)
-    target = ((now or datetime.now(timezone.utc)) + timedelta(days=days)).astimezone(tz)
-    return get_latest_daily_reset_time(target, tz).astimezone(timezone.utc)
+    today = get_latest_daily_reset_time(now or datetime.now(timezone.utc), tz).date()
+    end = datetime.combine(today + timedelta(days=days), datetime.min.time()).replace(hour=RESET_HOUR)
+    return tz.localize(end).astimezone(timezone.utc)
 
 
 def vacation_days(player, end):
@@ -1577,8 +1628,8 @@ def vacation_status(player, now=None):
 
 def vacation_choices(player, now=None):
     """Picker labels: the last day off for each length from 1 to 30 days."""
-    now = now or datetime.now(timezone.utc)
-    return [fmt_day(vacation_days(player, vacation_end_for(player, d, now))[0]) for d in range(1, 31)]
+    today = get_latest_daily_reset_time(now or datetime.now(timezone.utc), player_tz(player)).date()
+    return [fmt_day(today + timedelta(days=d)) for d in range(30)]
 
 def end_vacation(player):
     """Ends a vacation early (RESUME EARLY)."""

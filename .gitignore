@@ -52,3 +52,5 @@ VAPID_KEYS.txt
 Shadow_OS_Update.pdf
 /linkedin-screenshots
 *.txt
+!requirements.txt
+!requirements-dev.txt

@@ -8,7 +8,12 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 @login_manager.user_loader
 def load_user(user_id):
-    return db.session.get(Player, int(user_id))
+    """`user_id` is what Player.get_id() put in the login cookie: "7", or "7.2" after password changes."""
+    number, _, version = str(user_id).partition('.')
+    if not number.isdigit() or not (version or '0').isdigit():
+        return None
+    player = db.session.get(Player, int(number))
+    return player if player and (player.session_version or 0) == int(version or 0) else None
 
 class Player(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -28,6 +33,12 @@ class Player(UserMixin, db.Model):
         method = current_app.config.get('PASSWORD_HASH_METHOD') if has_app_context() else None
         self.password_hash = generate_password_hash(password, method=method) if method else generate_password_hash(password)
         self.salt = None
+
+    # Goes up with every password change: login cookies made before it stop working, on every device
+    session_version = db.Column(db.Integer, default=0)
+
+    def get_id(self):
+        return f'{self.id}.{self.session_version}' if self.session_version else str(self.id)
 
     def _is_legacy_hash(self):
         return bool(self.salt) and self.password_hash is not None and '$' not in self.password_hash
@@ -62,7 +73,18 @@ class Player(UserMixin, db.Model):
     # Helper to get display title
     @property
     def title_display(self):
-        return self.current_title.name if self.current_title else "Noob"
+        title = self.equipped_title
+        return title.name if title else "Noob"
+
+    @property
+    def equipped_title(self):
+        """The equipped title, from the in-memory catalog when possible (every page shows it)."""
+        if self.__dict__.get('current_title') is not None:   # already loaded, or just set
+            return self.current_title
+        if self.current_title_id is None:
+            return None
+        from app.services import title_catalog
+        return next((t for t in title_catalog() if t.id == self.current_title_id), None)
     
     # --- ECONOMY (The Reward) ---
     gold = db.Column(db.Integer, default=0) 
@@ -349,6 +371,8 @@ class ActivityEvent(db.Model):
           'metric'                           -> value logged toward a measured quest (quest_id)
           'sleep'                            -> value = hours slept
     """
+    __table_args__ = (db.Index('ix_activity_player_kind_time', 'player_id', 'kind', 'occurred_at'),
+                      db.Index('ix_activity_player_week', 'player_id', 'week_start'))
     id = db.Column(db.Integer, primary_key=True)
     player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False, index=True)
     occurred_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))

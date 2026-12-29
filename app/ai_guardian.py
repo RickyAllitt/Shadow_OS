@@ -6,6 +6,7 @@ import socket
 import urllib.error
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+AI_TIMEOUT_SECONDS = 20   # then the offline rules answer; nobody should stare at a page for longer
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 class TheArchitect:
@@ -80,7 +81,7 @@ class TheArchitect:
             # Execute
 
             try:
-                with urllib.request.urlopen(req, timeout=45) as response:
+                with urllib.request.urlopen(req, timeout=AI_TIMEOUT_SECONDS) as response:
                     if response.status == 200:
                         response_body = response.read().decode('utf-8')
                         json_response = json.loads(response_body)

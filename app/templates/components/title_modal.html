@@ -6,22 +6,22 @@
         <p class="system-text-muted">Equip a title to display on your profile.</p>
 
         <div class="title-list">
-            {% for pt in player.unlocked_titles %}
-            <form class="title-form" action="{{ url_for('main.equip_title_route', title_id=pt.title.id) }}" method="POST">
+            {% for t in all_titles if t.id in unlocked_ids %}
+            <form class="title-form" action="{{ url_for('main.equip_title_route', title_id=t.id) }}" method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="quest-card rank-{{ 'S' if 'S-Rank' in pt.title.name else 'E' }} title-button">
+                <button type="submit" class="quest-card rank-{{ 'S' if 'S-Rank' in t.name else 'E' }} title-button">
                     <div>
-                        <span class="title-span">{{ pt.title.name }}</span>
+                        <span class="title-span">{{ t.name }}</span>
                         <br>
-                        <span class="title-span-2">{{ pt.title.description }}</span>
+                        <span class="title-span-2">{{ t.description }}</span>
                     </div>
-                    {% if pt.title.buff_description %}
+                    {% if t.buff_description %}
                     <span class="title-span-3">
-                        {{ pt.title.buff_description }}
+                        {{ t.buff_description }}
                     </span>
                     {% endif %}
 
-                    {% if player.current_title_id == pt.title.id %}
+                    {% if player.current_title_id == t.id %}
                     <span class="title-span-equipped">[EQUIPPED]</span>
                     {% endif %}
                 </button>
@@ -31,7 +31,6 @@
 
         <div class="title-div">
             <h4 class="title-h4-locked-titles">Locked Titles</h4>
-            {% set unlocked_ids = player.unlocked_titles | map(attribute='title_id') | list %}
             {% for t in all_titles if t.id not in unlocked_ids %}
             <div class="title-div-2">
                 <span>{{ icon('lock') }} <strong class="title-strong">{{ t.name }}</strong> — {{ t.description }}</span>

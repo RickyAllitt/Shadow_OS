@@ -93,9 +93,12 @@ The system is architected with security-first principles to ensure data integrit
 ### 2. Authentication & Session Management
 - **Library**: `Flask-Login` handles user session management.
 - **Password Security**: Passwords are **never** stored in plain text. They are hashed with `Werkzeug`'s `generate_password_hash` (salted scrypt). Accounts created before this change used salted SHA-256 and are transparently upgraded on their next successful login.
-- **Login Throttling**: 10 wrong passwords per hunter name per 15 minutes locks that name until the window ends. Unknown names cost a hash check too, so timing doesn't reveal which names exist. Logout is a CSRF-protected POST.
+- **Login Throttling**: 20 sign-in or sign-up attempts per address per 10 minutes (kept in memory, so an attack doesn't even reach the database), and 10 wrong passwords per hunter name per 15 minutes locks that name until the window ends. Unknown names cost a hash check too, so timing doesn't reveal which names exist. Logout is a CSRF-protected POST.
+- **Changing the Password** (Settings) signs out every other device.
 - **Invite-only Registration**: set `INVITE_CODE` and new accounts need it (wrong codes are throttled the same way). Without it, anyone can register.
 - **Secret Key**: `SECRET_KEY` must be set in production. If it is missing, a random per-process key is generated (sessions won't survive restarts or be shared between workers).
+- **Database Connection**: on TiDB Cloud the server's certificate and name are verified, not just encrypted.
+- **Dependencies**: exact versions with checksums (`requirements.txt`), installed from ready-made packages only, so no package runs its own setup script. See *Updating dependencies*.
 - **Route Protection**: The `@login_required` decorator secures all sensitive endpoints, redirecting unauthenticated traffic to the login gate.
 
 ### 3. Input Sanitization & Validation
@@ -132,7 +135,7 @@ The system is architected with security-first principles to ensure data integrit
     ```bash
     python3 -m venv env
     source env/bin/activate  # Windows: env\Scripts\activate
-    pip install -r requirements.txt
+    pip install -r requirements.txt -r requirements-dev.txt   # the second one only for running the tests
     ```
 
 3.  **Global Variables**:
@@ -144,7 +147,7 @@ The system is architected with security-first principles to ensure data integrit
     GEMINI_API_KEY=your-google-gemini-api-key
     # Optional
     GEMINI_MODEL=gemini-3.5-flash-lite
-    DATABASE_URL=postgresql://...      # defaults to sqlite:///system.db
+    DATABASE_URL=mysql://...           # defaults to sqlite:///system.db (for postgresql:// also install psycopg2-binary)
     VAPID_PUBLIC_KEY=...               # Web Push
     VAPID_PRIVATE_KEY=...
     CRON_SECRET=long-random-string     # enables the /tasks/run wake-up hook (see Background Jobs)
@@ -169,6 +172,15 @@ The system is architected with security-first principles to ensure data integrit
   - Header: `X-Cron-Secret: <your CRON_SECRET>` (never put the secret in the URL)
   - Skip the quiet hours there too (hours 0 and 7-23, Europe/Madrid), so the host can sleep at night.
   - This also keeps a free Render service awake. One service running all month uses ~730 of Render's 750 free instance hours.
+
+### Updating dependencies
+`requirements.in` lists what the app uses; `requirements.txt` is generated from it, with exact versions and checksums.
+1. `python3 scripts/check_dependencies.py` looks up every package in the vulnerability and malware databases and suggests only releases that have been out for two weeks.
+2. Regenerate with [uv](https://docs.astral.sh/uv/), adding `--upgrade-package <name>==<version>` for each update:
+   ```bash
+   uv pip compile requirements.in -o requirements.txt --universal --python-version 3.12 --generate-hashes --only-binary :all: --emit-build-options --no-annotate
+   ```
+   (and the same for `requirements-dev.in`), then install and run the tests.
 
 ### Testing
 To run the automated test suite (covering Logic, Economy, and Security):

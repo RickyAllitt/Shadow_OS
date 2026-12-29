@@ -18,14 +18,25 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="Shadow OS">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Roboto:wght@300;400;700&display=swap">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/variables.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/pages.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
 
-    <!-- VFX & Audio -->
-    <script src="{{ url_for('static', filename='vendor/canvas-confetti-1.6.0.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/audio_manager.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/system_ui.js') }}"></script>
+    <!-- VFX & Audio (defer: run in this order once the page is parsed, before DOMContentLoaded) -->
+    {% set sounds = {'level_up': 'levelup', 'quest_complete': 'quest_complete', 'notification': 'popup', 'arise': 'arise',
+                     'buy_item': 'buy_item', 'timer_alarm': 'timer_alarm', 'glitch_error': 'glitch_error'} %}
+    {% set player_audio = current_user if current_user.is_authenticated else none %}
+    <script defer src="{{ url_for('static', filename='vendor/canvas-confetti-1.6.0.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/audio_manager.js') }}"
+        data-enabled="{{ 'false' if player_audio and not player_audio.settings_audio else 'true' }}"
+        data-volume="{{ player_audio.settings_volume if player_audio and player_audio.settings_volume is not none else 0.5 }}"
+        {%- for name, file in sounds.items() %}
+        data-sound-{{ name | replace('_', '-') }}="{{ url_for('static', filename='sounds/' ~ file ~ '.mp3') }}"
+        {%- endfor %}></script>
+    <script defer src="{{ url_for('static', filename='js/system_ui.js') }}"></script>
 </head>
 
 <body
@@ -236,6 +247,19 @@
                     class="btn-complete u-width-100">CLOSE</button>
 
                 <hr class="settings-divider">
+
+                <details class="change-password">
+                    <summary class="btn-small">CHANGE PASSWORD</summary>
+                    <form action="{{ url_for('auth.change_password') }}" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="text" name="username" value="{{ current_user.name }}" autocomplete="username" hidden>
+                        <input type="password" name="password" placeholder="Current password" autocomplete="current-password" required aria-label="Current password">
+                        <input type="password" name="new_password" placeholder="New password (8+ characters)" minlength="8" autocomplete="new-password" required aria-label="New password">
+                        <input type="password" name="confirm" placeholder="Repeat new password" minlength="8" autocomplete="new-password" required aria-label="Repeat new password">
+                        <p class="hardcore-note">Every other device will be signed out.</p>
+                        <button type="submit" class="btn-complete u-width-100">CHANGE IT</button>
+                    </form>
+                </details>
 
                 <button onclick="document.getElementById('deleteAccountModal').style.display='flex'"
                     class="btn-danger u-width-100 btn-danger-solid">
@@ -470,16 +494,6 @@
     </div>
 
     <script>
-        {% set js_vol = current_user.settings_volume if current_user.settings_volume is not none else 0.5 %}
-        // Init volume from server state
-        if (window.audioManager) {
-            var jsVol = parseFloat("{{ current_user.settings_volume if current_user.settings_volume is not none else 0.5 }}");
-            window.audioManager.setVolume(jsVol);
-            // Init audio enabled state
-            var isAudioEnabled = "{{ 'true' if current_user.settings_audio else 'false' }}" === "true";
-            window.audioManager.enabled = isAudioEnabled;
-        }
-
         function updateVolumeLabel(val) {
             document.getElementById('volumeLabel').innerText = Math.round(val * 100) + '%';
             if (window.audioManager) window.audioManager.setVolume(val);
@@ -511,6 +525,8 @@
     </script>
     {% endif %}
 
+    {% if current_user.is_authenticated %}
+    <script type="application/json" id="unreadAlerts">{{ unread_alerts() | tojson }}</script>
     <script>
         document.addEventListener("DOMContentLoaded", function () {
             // --- NOTIFICATION POLLING SYSTEM ---
@@ -524,33 +540,42 @@
                 try { localStorage.setItem(TOASTED_KEY, JSON.stringify([...set].slice(-200))); } catch (e) { }
             };
 
+            function showUnread(unread) {
+                const badge = document.getElementById('unreadBadge');
+                if (badge) {
+                    badge.textContent = unread.length;
+                    badge.style.display = unread.length > 0 ? 'block' : 'none';
+                }
+
+                const toasted = loadToasted();
+                const fresh = unread.filter(n => !toasted.has(n.id));
+                if (fresh.length > 0) {
+                    if (window.popupsEnabled !== false) {
+                        fresh.forEach((n, i) => SystemUI.toast(n.message, n.category, { sound: i === 0 }));
+                    }
+                    fresh.forEach(n => toasted.add(n.id));
+                    saveToasted(toasted);
+                }
+            }
+
+            let lastCheck = Date.now();
             async function checkNotifications() {
                 if (document.visibilityState === 'hidden') return;
+                lastCheck = Date.now();
                 try {
-                    const response = await fetch('/api/notifications/all');
-                    if (!response.ok) return;
-                    const data = await response.json();
-                    const unread = data.filter(n => !n.is_read);
-
-                    const badge = document.getElementById('unreadBadge');
-                    if (badge) {
-                        badge.textContent = unread.length;
-                        badge.style.display = unread.length > 0 ? 'block' : 'none';
-                    }
-
-                    const toasted = loadToasted();
-                    const fresh = unread.filter(n => !toasted.has(n.id));
-                    if (fresh.length > 0) {
-                        if (window.popupsEnabled !== false) {
-                            fresh.forEach((n, i) => SystemUI.toast(n.message, n.category, { sound: i === 0 }));
-                        }
-                        fresh.forEach(n => toasted.add(n.id));
-                        saveToasted(toasted);
-                    }
-
-                    populateInbox(data);
+                    const response = await fetch('/api/notifications/all?unread=1');
+                    if (response.ok) showUnread(await response.json());
                 } catch (e) {
                     console.log("Notification poll failed:", e);
+                }
+            }
+
+            async function loadInbox() {
+                try {
+                    const response = await fetch('/api/notifications/all');
+                    if (response.ok) populateInbox(await response.json());
+                } catch (e) {
+                    console.log("Inbox failed to load:", e);
                 }
             }
 
@@ -582,6 +607,7 @@
 
             window.openNotificationInbox = async function () {
                 document.getElementById('notificationInboxModal').style.display = 'flex';
+                await loadInbox();   // first, so the unread ones still show as new
                 // Upon opening, mark all currently unread as read
                 const badge = document.getElementById('unreadBadge');
                 if (badge && badge.style.display !== 'none') {
@@ -593,7 +619,6 @@
                         }
                     });
                     badge.style.display = 'none';
-                    checkNotifications(); // Refresh to update visuals to read state
                 }
             };
 
@@ -611,19 +636,22 @@
                         'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
                     }
                 });
-                checkNotifications();
+                populateInbox([]);
+                showUnread([]);
             };
 
-            // Initial Fetch & Start Polling
-            checkNotifications();
+            // This page already carries its unread alerts; then look again now and then
+            showUnread(JSON.parse(document.getElementById('unreadAlerts').textContent));
             setInterval(checkNotifications, POLL_INTERVAL);
             document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible') checkNotifications();
+                // Switching back and forth between apps shouldn't ask every time
+                if (document.visibilityState === 'visible' && Date.now() - lastCheck > 30000) checkNotifications();
             });
 
         });
     </script>
-    {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/push.js') }}"></script>{% endif %}
+    <script src="{{ url_for('static', filename='js/push.js') }}"></script>
+    {% endif %}
 </body>
 
 </html>

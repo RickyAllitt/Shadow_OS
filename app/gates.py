@@ -18,7 +18,7 @@ import random
 import zlib
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 
 from app.extensions import db
 from app.models import ActivityEvent, Gate
@@ -111,33 +111,39 @@ def _window(gate):
     return _naive(aware(gate.entered_at)), _naive(aware(gate.expires_at))
 
 
-def measure(gate, objective):
-    """Progress of one objective inside the gate's window."""
+def _window_events(gate):
+    """Everything in the gate's window that can count, in one query (it was one per objective)."""
     if not gate.entered_at:
-        return 0
+        return []
     start, end = _window(gate)
-    q = ActivityEvent.query.filter(ActivityEvent.player_id == gate.player_id,
-                                   ActivityEvent.occurred_at >= start, ActivityEvent.occurred_at <= end)
+    return db.session.query(ActivityEvent.kind, ActivityEvent.rank, ActivityEvent.quest_id, ActivityEvent.minutes,
+                            ActivityEvent.success, ActivityEvent.value).filter(
+        ActivityEvent.player_id == gate.player_id,
+        ActivityEvent.kind.in_(('effort', 'focus', 'daily_result', 'sleep')),
+        ActivityEvent.occurred_at >= start, ActivityEvent.occurred_at <= end).all()
+
+
+def measure(events, objective):
+    """Progress of one objective, from the events of the gate's window."""
     kind = objective['type']
     if kind in ('quests', 'boss'):
         ranks = RANK_ORDER[RANK_ORDER.index(objective['min_rank']):]
-        return q.filter(ActivityEvent.kind == 'effort', ActivityEvent.quest_id.isnot(None),
-                        ActivityEvent.rank.in_(list(ranks))).count()
+        return sum(1 for e in events if e.kind == 'effort' and e.quest_id is not None and e.rank and e.rank in ranks)
     if kind == 'focus':
-        return int(q.filter(ActivityEvent.kind == 'focus').with_entities(
-            func.coalesce(func.sum(ActivityEvent.minutes), 0)).scalar() or 0)
+        return sum(e.minutes or 0 for e in events if e.kind == 'focus')
     if kind == 'perfect':
-        return q.filter(ActivityEvent.kind == 'daily_result', ActivityEvent.success.is_(True)).count()
+        return sum(1 for e in events if e.kind == 'daily_result' and e.success)
     if kind == 'sleep':
-        return q.filter(ActivityEvent.kind == 'sleep', ActivityEvent.value >= 7).count()
+        return sum(1 for e in events if e.kind == 'sleep' and (e.value or 0) >= 7)
     return 0
 
 
 def progress(gate):
     """[{'label', 'done', 'target', 'pct', 'complete', 'boss'}] for each objective."""
     rows = []
+    events = _window_events(gate)
     for o in json.loads(gate.objectives):
-        done = measure(gate, o)
+        done = measure(events, o)
         rows.append({'label': objective_label(o), 'done': min(done, o['target']), 'target': o['target'],
                      'pct': min(100, round(done / o['target'] * 100)), 'complete': done >= o['target'],
                      'boss': o['type'] == 'boss'})
@@ -158,7 +164,7 @@ def _week():
 def _new_gate(player, kind, title, objectives, grade, enter_by=None, target_rank=None):
     gate = Gate(player_id=player.id, kind=kind, grade=grade, title=title, objectives=json.dumps(objectives),
                 week_start=_week(), enter_by=_naive(enter_by) if enter_by else None, target_rank=target_rank,
-                appeared_at=_naive(now_utc()))
+                appeared_at=_naive(now_utc()), status='waiting')
     db.session.add(gate)
     return gate
 
@@ -168,12 +174,25 @@ def _notify(player, title, body):
     trigger_push_notification(player.id, title, body)
 
 
-def ensure_weekly_gate(player):
+OPEN = ('waiting', 'active', 'cleared')   # not finished yet: shown on the dashboard
+
+
+def _relevant_gates(player):
+    """
+    The gates every check below looks at, in one query: open ones, this week's, and failed exams (for
+    the retry wait). The ensure_* functions take this list and add the gates they create to it.
+    """
+    return player.gates.filter(or_(Gate.status.in_(OPEN), Gate.week_start == _week(),
+                                   and_(Gate.kind == 'exam', Gate.status == 'failed'))).order_by(Gate.id).all()
+
+
+def ensure_weekly_gate(player, gates=None):
     from app.progression import effective_level
     if effective_level(player) < GATE_LEVEL:
         return None
+    gates = _relevant_gates(player) if gates is None else gates
     week = _week()
-    if player.gates.filter_by(kind='gate', week_start=week).first():
+    if any(g.kind == 'gate' and g.week_start == week for g in gates):
         return None
     rng = _rng(player.id, week, 'gate')
     grade = _grade_for(player.level)
@@ -181,33 +200,34 @@ def ensure_weekly_gate(player):
     from app.league import week_ends_at
     enter_by = week_ends_at(week)
     gate = _new_gate(player, 'gate', title, build_objectives(grade, rng), grade, enter_by=enter_by)
+    gates.append(gate)
     _notify(player, "A GATE HAS APPEARED", f"{title}. Enter it this week.")
     return gate
 
 
-def maybe_spawn_red_gate(player, now=None):
+def maybe_spawn_red_gate(player, now=None, gates=None):
     from app.progression import effective_level
     if effective_level(player) < RED_GATE_LEVEL:
         return None
     now = now or now_utc()
-    week = _week()
-    if player.gates.filter_by(kind='red', week_start=week).first():
-        return None
-    if player.gates.filter(Gate.status.in_(('waiting', 'active')), Gate.kind == 'red').first():
-        return None
     day = now.date().isoformat()
     if _rng(player.id, day, 'red').randrange(100) >= RED_GATE_DAILY_CHANCE:
+        return None
+    gates = _relevant_gates(player) if gates is None else gates
+    week = _week()
+    if any(g.kind == 'red' and (g.week_start == week or g.status in ('waiting', 'active')) for g in gates):
         return None
     rng = _rng(player.id, day, 'red-content')
     grade = _grade_for(player.level)
     title = f"RED GATE: {rng.choice(GATE_NAMES['red'])}"
     gate = _new_gate(player, 'red', title, build_objectives(grade, rng, red=True), grade,
                      enter_by=now + timedelta(hours=RED_ENTER_HOURS))
+    gates.append(gate)
     _notify(player, "WARNING: RED GATE", f"{title} opened. Enter within {RED_ENTER_HOURS}h or it closes.")
     return gate
 
 
-def ensure_rank_exam(player, now=None):
+def ensure_rank_exam(player, now=None, gates=None):
     """Open a Rank Assessment once the player qualifies for B, A or S."""
     from app.services import RANK_REQUIREMENTS, total_base_stats
     if player.rank not in RANK_REQUIREMENTS:
@@ -215,30 +235,32 @@ def ensure_rank_exam(player, now=None):
     next_rank, req_level, req_stats = RANK_REQUIREMENTS[player.rank]
     if next_rank not in EXAM_RANKS or player.level < req_level or total_base_stats(player) < req_stats:
         return None
-    open_exam = player.gates.filter(Gate.kind == 'exam', Gate.target_rank == next_rank,
-                                    Gate.status.in_(('waiting', 'active', 'cleared'))).first()
-    if open_exam:
+    gates = _relevant_gates(player) if gates is None else gates
+    exams = [g for g in gates if g.kind == 'exam' and g.target_rank == next_rank]
+    if any(g.status in OPEN for g in exams):
         return None
     now = now or now_utc()
-    last_fail = player.gates.filter(Gate.kind == 'exam', Gate.target_rank == next_rank,
-                                    Gate.status == 'failed').order_by(Gate.finished_at.desc()).first()
-    if last_fail and aware(last_fail.finished_at) + timedelta(days=EXAM_RETRY_DAYS) > now:
+    fails = [aware(g.finished_at) for g in exams if g.status == 'failed' and g.finished_at]
+    if fails and max(fails) + timedelta(days=EXAM_RETRY_DAYS) > now:
         return None
     objectives = [_objective(k, v) for k, v in EXAM_OBJECTIVES[next_rank]]
     gate = _new_gate(player, 'exam', f"RANK ASSESSMENT: {next_rank}-RANK", objectives, next_rank,
                      target_rank=next_rank)
+    gates.append(gate)
     _notify(player, "RANK ASSESSMENT", f"You qualify for {next_rank}-Rank. Pass the assessment to be promoted.")
     return gate
 
 
-def ensure_awakening(player):
+def ensure_awakening(player, gates=None):
     from app.progression import base_class, effective_level
     if player.specialization or not base_class(player.job_class) or effective_level(player) < AWAKENING_LEVEL:
         return None
-    if player.gates.filter(Gate.kind == 'awakening', Gate.status.in_(('waiting', 'active', 'cleared'))).first():
+    gates = _relevant_gates(player) if gates is None else gates
+    if any(g.kind == 'awakening' and g.status in OPEN for g in gates):
         return None
     objectives = [_objective(k, v) for k, v in AWAKENING_OBJECTIVES]
     gate = _new_gate(player, 'awakening', "SECOND AWAKENING TRIAL", objectives, 'S')
+    gates.append(gate)
     _notify(player, "SECOND AWAKENING", "Your power has hit its limit. A trial awaits.")
     return gate
 
@@ -276,15 +298,15 @@ def decline(player, gate_id, now=None):
     return True, f"You turned away from {gate.title}."
 
 
-def update_status(gate, now=None):
-    """Advance one gate's state. Returns a message if something changed."""
+def update_status(gate, now=None, rows=None):
+    """Advance one gate's state (`rows`: its progress(), if known). Returns a message if something changed."""
     now = now or now_utc()
     if gate.status == 'waiting' and gate.enter_by and aware(gate.enter_by) < now:
         gate.status, gate.finished_at = 'missed', _naive(now)
         return None
     if gate.status != 'active':
         return None
-    if all(o['complete'] for o in progress(gate)):
+    if all(o['complete'] for o in (progress(gate) if rows is None else rows)):
         gate.status, gate.finished_at = 'cleared', _naive(now)
         _notify(gate.player, "GATE CLEARED", f"{gate.title} cleared. Claim your rewards.")
         return f"GATE CLEARED: {gate.title}. Claim your rewards!"
@@ -298,18 +320,30 @@ def update_status(gate, now=None):
 
 def refresh(player, now=None):
     """Spawn due gates and advance existing ones. Returns messages to show the player."""
+    return refresh_with_cards(player, now)[0]
+
+
+def refresh_with_cards(player, now=None):
+    """refresh(), plus the gates to show on the dashboard: (messages, [(gate, progress rows), ...])."""
     now = now or now_utc()
-    ensure_weekly_gate(player)
-    maybe_spawn_red_gate(player, now)
-    ensure_rank_exam(player, now)
-    ensure_awakening(player)
-    messages = []
-    for gate in player.gates.filter(Gate.status.in_(('waiting', 'active'))).all():
-        msg = update_status(gate, now)
+    gates = _relevant_gates(player)
+    ensure_weekly_gate(player, gates)
+    maybe_spawn_red_gate(player, now, gates)
+    ensure_rank_exam(player, now, gates)
+    ensure_awakening(player, gates)
+    messages, cards = [], []
+    for gate in gates:
+        if gate.status not in OPEN:
+            continue
+        rows = progress(gate)
+        msg = update_status(gate, now, rows)
         if msg:
             messages.append(msg)
-    db.session.commit()
-    return messages
+        if gate.status in OPEN:
+            cards.append((gate, rows))
+    if db.session.new or db.session.dirty:
+        db.session.commit()
+    return messages, cards
 
 
 def refresh_all(app_instance, now=None):
@@ -320,11 +354,6 @@ def refresh_all(app_instance, now=None):
         for player in Player.query.filter(Player.setup_complete.is_(True)).all():
             count += len(refresh(player, now))
         return count
-
-
-def visible_gates(player):
-    """Gates to show on the dashboard: waiting, active and unclaimed clears."""
-    return player.gates.filter(Gate.status.in_(('waiting', 'active', 'cleared'))).order_by(Gate.id).all()
 
 
 # ---------------------------------------------------------------- rewards
@@ -367,5 +396,7 @@ def claim(player, gate_id, rng=random):
     return True, messages, endpoint
 
 
-def cleared_count(player, kinds=('gate', 'red')):
-    return player.gates.filter(Gate.kind.in_(kinds), Gate.status == 'claimed').count()
+def cleared_counts(player):
+    """{kind: how many of the player's gates are cleared and claimed}"""
+    return dict(db.session.query(Gate.kind, func.count()).filter(
+        Gate.player_id == player.id, Gate.status == 'claimed').group_by(Gate.kind).all())

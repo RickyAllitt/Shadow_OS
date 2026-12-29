@@ -62,10 +62,10 @@ def record_points(player, kind, base_xp, minutes=0):
     if base_xp <= 0:
         return
     week = week_start_for()
-    before = weekly_points(player.id, week)
-    record(player, kind, points=base_xp / LEAGUE_XP_PER_POINT, minutes=minutes)
-    db.session.flush()
-    notify_overtaken(player, before, weekly_points(player.id, week), week)
+    scores = week_scores(week)   # everyone's, in one query
+    event = record(player, kind, points=base_xp / LEAGUE_XP_PER_POINT, minutes=minutes)
+    mine = scores.get(player.id, 0.0)
+    notify_overtaken(player, round(mine, 1), round(mine + event.points, 1), week, scores)
 
 
 # ---------------------------------------------------------------- standings
@@ -74,6 +74,38 @@ def weekly_points(player_id, week):
     total = db.session.query(db.func.coalesce(db.func.sum(ActivityEvent.points), 0.0)).filter(
         ActivityEvent.player_id == player_id, ActivityEvent.week_start == week).scalar()
     return round(float(total), 1)
+
+
+def week_scores(week):
+    """{player_id: points} for everyone who scored in the week."""
+    return {pid: float(points or 0) for pid, points in db.session.query(
+        ActivityEvent.player_id, db.func.sum(ActivityEvent.points)).filter(
+        ActivityEvent.week_start == week).group_by(ActivityEvent.player_id)}
+
+
+def week_tally(player_ids, week):
+    """
+    What the dashboard needs from one week's activity log, in one query:
+    {player_id: {'points', 'done' and 'days' (dailies), 'claims' {rank: n}, 'seen' (results popup shown)}}
+    """
+    tally = {pid: {'points': 0.0, 'done': 0, 'days': 0, 'claims': {}, 'seen': False} for pid in player_ids}
+    for pid, kind, rank, success, n, points in db.session.query(
+            ActivityEvent.player_id, ActivityEvent.kind, ActivityEvent.rank, ActivityEvent.success,
+            db.func.count(), db.func.sum(ActivityEvent.points)).filter(
+            ActivityEvent.player_id.in_(player_ids), ActivityEvent.week_start == week).group_by(
+            ActivityEvent.player_id, ActivityEvent.kind, ActivityEvent.rank, ActivityEvent.success):
+        t = tally[pid]
+        t['points'] += float(points or 0)
+        if kind == 'daily_result':
+            t['days'] += n
+            t['done'] += n if success else 0
+        elif kind == 'rank_claim':
+            t['claims'][rank] = t['claims'].get(rank, 0) + n
+        elif kind == 'league_seen':
+            t['seen'] = True
+    for t in tally.values():
+        t['points'] = round(t['points'], 1)
+    return tally
 
 
 def _rate(player, week, now, done, days, dailies):
@@ -87,18 +119,13 @@ def _rate(player, week, now, done, days, dailies):
     return round(100.0 * done / days) if days else 0
 
 
-def _daily_rate(player, week, now):
-    """Share of days this week with every daily done (closed days + today if already complete)."""
-    results = ActivityEvent.query.filter_by(player_id=player.id, week_start=week, kind='daily_result').all()
-    dailies = Quest.query.filter_by(player_id=player.id, is_daily=True).all() if week == week_start_for(now) else []
-    return _rate(player, week, now, sum(1 for e in results if e.success), len(results), dailies)
-
-
-def standings(week=None, now=None):
-    """League table for a week: [{'player', 'points', 'daily_rate', 'focus_hours', 'position'}], best first."""
+def standings(week=None, now=None, players=None):
+    """League table for a week: [{'player', 'points', 'daily_rate', 'focus_hours', 'position'}], best first.
+    `players`: everyone who takes part, if already loaded."""
     now = now or datetime.now(timezone.utc)
     week = week or week_start_for(now)
-    players = Player.query.filter_by(setup_complete=True).all()
+    if players is None:
+        players = Player.query.filter_by(setup_complete=True).all()
     ids = [p.id for p in players]
     # Three queries for the whole table (it was four per hunter)
     tally = {pid: {'points': 0.0, 'focus': 0, 'done': 0, 'days': 0} for pid in ids}
@@ -131,13 +158,16 @@ def standings(week=None, now=None):
     return rows
 
 
-def notify_overtaken(player, before, after, week):
+def notify_overtaken(player, before, after, week, scores=None):
     """Notify (and push) hunters whose weekly score this player just passed. Once per pair per week."""
     from app.services import trigger_push_notification
-    for other in Player.query.filter(Player.id != player.id, Player.setup_complete.is_(True)).all():
-        theirs = weekly_points(other.id, week)
-        if not (before <= theirs < after) or theirs <= 0:
-            continue
+    scores = week_scores(week) if scores is None else scores
+    passed = {pid: round(points, 1) for pid, points in scores.items()
+              if pid != player.id and round(points, 1) > 0 and before <= round(points, 1) < after}
+    if not passed:
+        return
+    for other in Player.query.filter(Player.id.in_(passed), Player.setup_complete.is_(True)).all():
+        theirs = passed[other.id]
         msg = f"LEAGUE: {player.name} just overtook you this week ({after:.0f} pts vs your {theirs:.0f})."
         already = Notification.query.filter(
             Notification.player_id == other.id,
@@ -161,8 +191,9 @@ def rank_slots_used(player, week=None):
     return used
 
 
-def rank_slots_left(player):
-    used = rank_slots_used(player)
+def rank_slots_left(player, used=None):
+    """Free A/S slots this week. `used`: {rank: claims} if already known (week_tally)."""
+    used = {**dict.fromkeys(WEEKLY_RANK_CAPS, 0), **(rank_slots_used(player) if used is None else used)}
     return {r: max(0, cap - used[r]) for r, cap in WEEKLY_RANK_CAPS.items()}
 
 
@@ -286,8 +317,11 @@ def clear_rival(player):
     return True, "Rivalry dissolved."
 
 
-def rival_summary(player, now=None):
-    """This week's duel plus the all-time weekly record since the rivalry started."""
+def rival_summary(player, now=None, tally=None, my_dailies=None):
+    """
+    This week's duel plus the all-time weekly record since the rivalry started. `tally` (week_tally
+    for both hunters) and `my_dailies` save queries when the caller already has them.
+    """
     rivalry = player.rivalry
     if not rivalry:
         return None
@@ -308,11 +342,24 @@ def rival_summary(player, now=None):
         mine, theirs = totals.get((player.id, w), 0.0), totals.get((rival.id, w), 0.0)
         if mine or theirs:
             record_['wins' if mine > theirs else 'losses' if theirs > mine else 'draws'] += 1
-    me_pts, rival_pts = weekly_points(player.id, week), weekly_points(rival.id, week)
+    if tally is None:
+        tally = week_tally((player.id, rival.id), week)
+    dailies = {player.id: my_dailies, rival.id: []}
+    missing = [rival.id] if my_dailies is not None else [player.id, rival.id]
+    for pid in missing:
+        dailies[pid] = []
+    for q in db.session.query(Quest.player_id, Quest.is_completed).filter(
+            Quest.player_id.in_(missing), Quest.is_daily.is_(True)):
+        dailies[q.player_id].append(q)
+    me_pts, rival_pts = tally[player.id]['points'], tally[rival.id]['points']
+
+    def rate(hunter):
+        t = tally[hunter.id]
+        return _rate(hunter, week, now, t['done'], t['days'], dailies[hunter.id])
     return {
         'rival': rival,
-        'me': {'points': me_pts, 'daily_rate': _daily_rate(player, week, now)},
-        'them': {'points': rival_pts, 'daily_rate': _daily_rate(rival, week, now)},
+        'me': {'points': me_pts, 'daily_rate': rate(player)},
+        'them': {'points': rival_pts, 'daily_rate': rate(rival)},
         'leading': 'me' if me_pts > rival_pts else 'them' if rival_pts > me_pts else 'tie',
         'record': record_,
         'week_ends': week_ends_at(week),
@@ -321,14 +368,16 @@ def rival_summary(player, now=None):
 
 # ---------------------------------------------------------------- weekly results
 
-def weekly_results_message(player, now=None):
+def weekly_results_message(player, now=None, seen=None):
     """
     Once per week (first dashboard visit after the reset): last week's placing and winner.
-    Returns the message, or None if already shown / nobody scored.
+    Returns the message, or None if already shown / nobody scored. `seen`: from week_tally, if known.
     """
     now = now or datetime.now(timezone.utc)
     week = week_start_for(now)
-    if ActivityEvent.query.filter_by(player_id=player.id, week_start=week, kind='league_seen').first():
+    if seen:
+        return None
+    if seen is None and ActivityEvent.query.filter_by(player_id=player.id, week_start=week, kind='league_seen').first():
         return None
     record(player, 'league_seen')
     db.session.commit()

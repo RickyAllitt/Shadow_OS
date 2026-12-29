@@ -1,5 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Roboto:wght@300;400;700&display=swap');
-@import 'variables.css';
+/* Fonts and variables.css are linked in layout.html: an @import here only starts loading once this
+   file has arrived, and the page stays blank until it has. */
 
 /* RESET & BASE */
 * {
@@ -1886,4 +1886,38 @@ body.glitch-theme b {
     border: 1px solid var(--color-danger);
     border-radius: 4px;
     color: white;
+}
+
+.change-password {
+    margin-bottom: 16px;
+}
+
+.change-password summary {
+    display: inline-block;
+    cursor: pointer;
+    list-style: none;
+}
+
+.change-password summary::-webkit-details-marker {
+    display: none;
+}
+
+.change-password form {
+    margin-top: 14px;
+}
+
+.change-password input[type="password"] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px;
+    margin-bottom: 10px;
+    background: black;
+    border: 1px solid var(--color-primary);
+    border-radius: 4px;
+    color: white;
+    font-size: 16px;   /* smaller makes iPhones zoom in */
+}
+
+.change-password .hardcore-note {
+    margin: 4px 0 14px;
 }

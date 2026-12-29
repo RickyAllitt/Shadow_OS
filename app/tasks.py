@@ -352,8 +352,6 @@ def register_background_jobs(app, scheduler):
     if not acquire_scheduler_lock():
         app.logger.info("Background jobs already running in another process.")
         return False
-    if not scheduler.running:
-        scheduler.init_app(app)  # re-configuring a running scheduler is not allowed
     if not scheduler.get_job('due_tasks'):
         scheduler.add_job(id='due_tasks', func=tick, args=[app], trigger='interval',
                           minutes=TICK_MINUTES, coalesce=True, max_instances=1, misfire_grace_time=600,

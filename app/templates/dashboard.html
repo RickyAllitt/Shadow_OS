@@ -110,10 +110,10 @@
                 </div>
                 {% endif %}
 
-                {% if player.current_title and player.current_title.buff_description %}
+                {% if player.equipped_title and player.equipped_title.buff_description %}
                 <div class="tooltip">
                     {{ icon('tag', 'icon-purple') }}
-                    <span class="tooltiptext">TITLE ({{ player.current_title.name }}): {{ player.current_title.buff_description }}.</span>
+                    <span class="tooltiptext">TITLE ({{ player.equipped_title.name }}): {{ player.equipped_title.buff_description }}.</span>
                 </div>
                 {% endif %}
             </div>

@@ -2265,3 +2265,12 @@ tr.lb-row-rival {
         text-align: left;
     }
 }
+
+/* Mission Log pages */
+.log-pages {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 16px;
+    margin-top: 20px;
+}
