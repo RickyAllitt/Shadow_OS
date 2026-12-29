@@ -17,6 +17,20 @@ def _no_external_services(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_outage(monkeypatch):
+    """Tests that miss days "yesterday" must not fall in a real outage when run during one."""
+    from datetime import date
+    monkeypatch.setattr('app.outages.OUTAGE_WINDOW', (date(2000, 1, 1), date(2000, 1, 1)))
+
+
+@pytest.fixture(autouse=True)
+def _own_task_state(monkeypatch, tmp_path):
+    """Background-task clocks start fresh in every test, and tests pass at any hour."""
+    monkeypatch.setenv('QUIET_HOURS', '')
+    monkeypatch.setenv('TASK_STATE_DIR', str(tmp_path))
+
+
 @pytest.fixture
 def app():
     app = create_app(TestConfig)

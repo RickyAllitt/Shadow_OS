@@ -857,6 +857,13 @@ def check_daily_reset(player):
         from sqlalchemy.orm.attributes import set_committed_value
         set_committed_value(player, 'last_daily_reset', player.last_daily_reset.replace(tzinfo=timezone.utc))
     
+    # Days the database itself was down (see app/outages.py): forgiven like vacation days
+    from app.outages import OUTAGE_WINDOW, outage_days
+    down_days, forgiven_outage_days = set(), 0
+    if (player.last_daily_reset < latest_reset_utc
+            and player.last_daily_reset.astimezone(tz).date() <= OUTAGE_WINDOW[1]):
+        down_days = outage_days(player, tz, now_utc)
+
     # Catch-up Loop: Process EACH missed day
     messages = []
     days_processed = 0
@@ -897,7 +904,8 @@ def check_daily_reset(player):
         rest_skip = not success and is_rest_day(player, closed_day)  # rest day: dailies were optional
         vacation_skip = (not success and not rest_skip and vacation_span is not None
                          and vacation_span[0] <= closed_day <= vacation_span[1])
-        if total_dailies and not rest_skip and not vacation_skip:  # an unfinished rest day is not a missed day
+        outage_skip = not success and not rest_skip and not vacation_skip and closed_day in down_days
+        if total_dailies and not rest_skip and not vacation_skip and not outage_skip:  # an unfinished rest day is not a missed day
             from app.league import record
             record(player, 'daily_result', success=success, when=player.last_daily_reset)
         
@@ -917,6 +925,8 @@ def check_daily_reset(player):
                 messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
         elif vacation_skip:
             messages.append(f"VACATION: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
+        elif outage_skip:
+            forgiven_outage_days += 1
         elif not success and vanished:
             messages.append(f"VANISH: the System looked the other way. Your {player.current_streak}-day streak is safe.")
         elif not success and (player.streak_freezes or 0) > 0:
@@ -1042,7 +1052,7 @@ def check_daily_reset(player):
 
         # Sleep condition lasts for the game day it was logged for: Well Rested (+10% XP) and
         # Tired (-50%) both wear off at the reset. A day with no sleep log ends the sleep streak.
-        if player.last_sleep_log_date != closed_day:
+        if player.last_sleep_log_date != closed_day and closed_day not in down_days:
             player.sleep_streak = 0
         player.condition = CONDITION_NORMAL
 
@@ -1057,6 +1067,11 @@ def check_daily_reset(player):
             messages.append("SYSTEM: Hibernation detected. Time sync protocol engaged.")
             break
             
+    if forgiven_outage_days:
+        n = forgiven_outage_days
+        messages.append(f"SYSTEM OUTAGE: the System was down for {n} day{'s' if n != 1 else ''}. "
+                        "Nothing you missed then is held against you.")
+
     if reset_occurred:
         player.last_daily_reset = now # Align exact time
 

@@ -23,6 +23,7 @@ def create_app(config_class=Config):
     register_template_filters(app)
     register_security_headers(app)
     register_static_caching(app)
+    register_database_error_page(app)
 
     # Register Blueprints
     from .routes.main import bp as main_bp
@@ -67,6 +68,26 @@ def register_security_headers(app):
         if app.config.get('HTTPS_ONLY'):
             h.setdefault('Strict-Transport-Security', 'max-age=31536000')
         return response
+
+
+def register_database_error_page(app):
+    """
+    The database refuses connections (e.g. TiDB's monthly free quota is used up) or drops one: say so
+    with a 503 instead of a bare "Internal Server Error". The page itself must not use the database.
+    """
+    from flask import jsonify, request
+    from sqlalchemy.exc import OperationalError
+
+    @app.errorhandler(OperationalError)
+    def database_unavailable(exc):
+        app.logger.error("Database unavailable on %s %s: %s", request.method, request.path, exc.orig)
+        db.session.rollback()
+        if request.is_json or request.path.startswith('/api/'):
+            body = jsonify({'success': False, 'error': 'Database unavailable. Try again in a few minutes.'})
+        else:
+            # Not render_template(): that looks up the signed-in user, i.e. asks the database again
+            body = app.jinja_env.get_template('offline.html').render(database_down=True)
+        return body, 503, {'Cache-Control': 'no-store', 'Retry-After': '300'}
 
 
 def register_static_caching(app):

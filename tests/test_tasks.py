@@ -2,11 +2,13 @@
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytz
 import pytest
 from flask_apscheduler import APScheduler
+from sqlalchemy import event
 
 from app import league, tasks
 from app.extensions import db
@@ -117,6 +119,62 @@ def test_tasks_endpoint_requires_secret_header(client, app, monkeypatch):
     assert r.status_code == 200 and r.get_json()['ok']
     assert set(r.get_json()['results']) == {'reminders', 'deadlines', 'weekly_reports', 'purged', 'gates', 'daily_reviews', 'focus_rest'}
     assert client.get('/tasks/run', headers={'Authorization': 'Bearer s3cret-value'}).status_code == 200
+
+
+# --- staying quiet: the database bills every query ---
+
+@pytest.fixture
+def queries(app):
+    seen = []
+    def count(conn, cursor, statement, *args):
+        seen.append(statement)
+    event.listen(db.engine, 'before_cursor_execute', count)
+    yield seen
+    event.remove(db.engine, 'before_cursor_execute', count)
+
+
+def _age(tmp_path, name, minutes):
+    then = time.time() - minutes * 60
+    os.utime(tmp_path / f'shadow_os_{name}', (then, then))
+
+
+def test_overlapping_ticks_run_once_and_slow_tasks_every_half_hour(app, queries, tmp_path):
+    player()
+    assert set(tasks.tick(app)) >= tasks.SLOW_TASKS | {'reminders', 'focus_rest'}
+    queries.clear()
+    assert tasks.tick(app) == {} and queries == []          # the cron right after the scheduler
+    _age(tmp_path, 'tick', 5)
+    assert set(tasks.tick(app)) == {'reminders', 'focus_rest'}  # the next tick
+    assert len(queries) <= 2
+    _age(tmp_path, 'tick', 5); _age(tmp_path, 'slow_tasks', 30)
+    assert set(tasks.tick(app)) >= tasks.SLOW_TASKS
+
+
+def test_no_ticks_overnight(app, queries, monkeypatch):
+    monkeypatch.delenv('QUIET_HOURS')                        # the default: 01:00-07:00 Madrid
+    madrid = lambda *hm: local('Europe/Madrid', 2026, 12, 29, *hm)
+    assert [tasks.is_quiet_time(madrid(*t)) for t in ((0, 59), (1, 0), (6, 59), (7, 0))] == [False, True, True, False]
+    monkeypatch.setenv('QUIET_HOURS', '23-6')                # across midnight
+    assert [tasks.is_quiet_time(madrid(h)) for h in (22, 23, 5, 6)] == [False, True, True, False]
+    monkeypatch.setenv('QUIET_HOURS', '0-24')
+    queries.clear()
+    assert tasks.tick(app) == {} and queries == []
+
+
+def test_minute_job_asks_nothing_unless_a_rest_is_running(app, queries):
+    p = player()
+    queries.clear()
+    assert tasks.watch_focus_rests(app) == 0 and queries == []
+    p.focus_rest_ends_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+    db.session.commit()
+    tasks.focus_rest_started()
+    queries.clear()
+    tasks.watch_focus_rests(app); tasks.watch_focus_rests(app)
+    assert len(queries) == 2                                 # still resting: keeps watching
+    Player.query.update({Player.focus_rest_ends_at: None}); db.session.commit()
+    tasks.watch_focus_rests(app)                             # sees it's over
+    queries.clear()
+    assert tasks.watch_focus_rests(app) == 0 and queries == []
 
 
 # --- scheduler start-up ---

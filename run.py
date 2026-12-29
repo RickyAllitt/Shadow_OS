@@ -1,4 +1,5 @@
 import os
+import time
 from dotenv import load_dotenv
 
 # Load environment variables BEFORE importing app to ensure Config gets DATABASE_URL
@@ -48,7 +49,43 @@ def init_database():
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-init_database()
+def database_quota_used_up():
+    """TiDB refuses every connection once the month's free quota is spent, until it is raised or reset."""
+    from sqlalchemy.exc import OperationalError
+    with app.app_context():
+        try:
+            db.engine.connect().close()
+        except OperationalError as exc:
+            if 'quota' in str(exc.orig).lower():
+                return True
+            raise  # anything else (wrong password, wrong host): fail the deploy, as before
+    return False
+
+
+RETRY_SECONDS = 60
+_database_ready = False
+_next_try = 0.0
+
+
+def prepare_database():
+    """
+    init_database() once the database accepts connections. With the quota used up the app still starts
+    (pages say the database is unavailable) and tries again with the first request of each minute, so
+    a deploy or restart during an outage works and the app recovers by itself.
+    """
+    global _database_ready, _next_try
+    if _database_ready or time.monotonic() < _next_try:
+        return
+    _next_try = time.monotonic() + RETRY_SECONDS
+    if database_quota_used_up():
+        print(">> DATABASE: usage quota used up, connections refused. Starting without it; will retry.", flush=True)
+        return
+    init_database()
+    _database_ready = True
+
+
+app.before_request(prepare_database)
+prepare_database()
 
 if __name__ == '__main__':
     app.run(debug=debug_mode)

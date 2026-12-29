@@ -514,7 +514,7 @@
     <script>
         document.addEventListener("DOMContentLoaded", function () {
             // --- NOTIFICATION POLLING SYSTEM ---
-            const POLL_INTERVAL = 30000; // 30 seconds
+            const POLL_INTERVAL = 120000; // 2 minutes (each check costs database quota)
             // Remember which notifications were already toasted so they don't reappear on every page load
             const TOASTED_KEY = 'shadowos.toastedNotifications';
             const loadToasted = () => {

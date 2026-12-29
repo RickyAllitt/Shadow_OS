@@ -163,10 +163,11 @@ The system is architected with security-first principles to ensure data integrit
 
 ### Background Jobs (reminders, deadline nudges, Weekly Report)
 - The jobs start automatically with the app however it's launched (`gunicorn wsgi:app`, `python run.py`, `flask run`). With several gunicorn workers, a file lock ensures only **one** process runs them.
-- Every 5 minutes a tick sends whatever is *due*: each player's daily reminder at their own time, deadline nudges from 08:00 in their timezone, and the Weekly Report after Monday 08:00. Each is sent once per day or week, so a late tick still delivers.
+- Every 5 minutes a tick sends whatever is *due*: each player's daily reminder at their own time, deadline nudges from 08:00 in their timezone, and the Weekly Report after Monday 08:00. Each is sent once per day or week, so a late tick still delivers. To save database quota, everything except daily reminders and Void rests is checked every 30 minutes, overlapping ticks (in-process + cron) run once, and nothing runs from 01:00 to 07:00 Madrid time (`QUIET_HOURS=1-7`; leave it empty to run all night).
 - **Free hosts that sleep (e.g. Render free):** nothing runs while the app is asleep. Set `CRON_SECRET` and point a free cron service (e.g. [cron-job.org](https://cron-job.org)) at your app every 5-10 minutes:
   - URL: `https://<your-app>/tasks/run`, method `POST`
   - Header: `X-Cron-Secret: <your CRON_SECRET>` (never put the secret in the URL)
+  - Skip the quiet hours there too (hours 0 and 7-23, Europe/Madrid), so the host can sleep at night.
   - This also keeps a free Render service awake. One service running all month uses ~730 of Render's 750 free instance hours.
 
 ### Testing

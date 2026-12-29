@@ -1533,6 +1533,8 @@ def focus_rest_started():
     current_user.focus_next_round = next_round
     current_user.focus_nudges = 0
     db.session.commit()
+    from app.tasks import focus_rest_started as watch_rest
+    watch_rest()
     return jsonify({'success': True})
 
 
@@ -1755,7 +1757,7 @@ def run_tasks_endpoint():
     """
     import hmac
     from flask import current_app
-    from app.tasks import run_due_tasks
+    from app.tasks import tick
     secret = os.environ.get('CRON_SECRET', '')
     if not secret:
         return jsonify({'error': 'not found'}), 404
@@ -1765,7 +1767,7 @@ def run_tasks_endpoint():
         sent = auth[len('Bearer '):]
     if not hmac.compare_digest(sent.encode(), secret.encode()):
         return jsonify({'error': 'forbidden'}), 403
-    return jsonify({'ok': True, 'results': run_due_tasks(current_app._get_current_object())})
+    return jsonify({'ok': True, 'results': tick(current_app._get_current_object())})
 
 
 ICON_VERSION = '2'  # bump when the app icons change, so browsers and phones fetch the new files
