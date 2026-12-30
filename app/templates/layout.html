@@ -204,7 +204,7 @@
                     <span>{{ icon('skull', 'icon-danger') }} Hardcore Mode</span>
                 </div>
                 <form action="{{ url_for('main.toggle_hardcore') }}" method="POST" class="hardcore-start"
-                    onsubmit="return confirm('Lock into Hardcore for ' + this.days.value + ' days? You cannot leave until it ends.');">
+                    onsubmit="return confirm('Lock into Hardcore for ' + this.days.value + ' days? Only being ill ends it early, without the finish reward.');">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="enable" value="1">
                     <select name="days" aria-label="Hardcore run length">
@@ -222,7 +222,7 @@
                         <span>+{{ '{:,}'.format(r_xp) }} XP · +{{ '{:,}'.format(r_gold) }} G</span></li>
                     {% endfor %}
                 </ul>
-                <p class="hardcore-note">You can't leave until the run ends. While it lasts: the XP bonus and a {{ icon('skull') }} badge,
+                <p class="hardcore-note">You can't leave until the run ends (declaring an illness stops it, without the finish reward). While it lasts: the XP bonus and a {{ icon('skull') }} badge,
                     but a failed Penalty Quest costs one level instead of XP debt, and no vacations. Finishing a 30-day run
                     or longer also earns the <strong>Unbreakable</strong> title (+5% XP).</p>
                 {% endif %}
@@ -387,9 +387,13 @@
                     <p>• <strong>{{ icon('tree-palm') }} Rest day:</strong> once a week, dailies are optional. Pick a weekly day in
                         Settings (e.g. Sunday) or tap REST TODAY on the dashboard to take it on another day. Finished
                         dailies still pay; missed ones cost nothing (no streak loss, debuff, penalty, freeze or reminder).</p>
+                    <p>• <strong>{{ icon('thermometer', 'icon-heal') }} Ill?</strong> Tap I'M ILL on the dashboard. Missed dailies cost nothing until
+                        you tap I'M BETTER, and that day is covered too. Quests, dailies and focus you still finish pay
+                        <strong>+50% XP</strong> for the first 7 days, and being Tired doesn't cut your XP. The boost is back 30 days after
+                        it started; the protection is always there.</p>
                     <p>• <strong>{{ icon('skull', 'icon-danger') }} Hardcore Mode</strong> (Settings, opt-in): choose a run of 7 to 90 days
                         and you're locked in until it ends. Longer runs give more XP (+10% to +30%) and a skull badge, but a
-                        failed Penalty Quest costs one level instead of XP debt, and no vacations. Finish the run for bonus XP
+                        failed Penalty Quest costs one level instead of XP debt, and no vacations. Declaring an illness ends the run early, without the reward. Finish the run for bonus XP
                         and Gold; 30 days or more earns the Unbreakable title.</p>
                 </div>
 

@@ -75,10 +75,15 @@ Failure is not without consequence. The System demands consistency.
 - **💀 Hardcore Mode** (opt-in in Settings): +10% XP and a Hardcore badge on the leaderboard and profile, but a failed Penalty Quest costs one level (no stat loss) instead of XP debt. Turning it off ends your Hardcore streak.
 - **Penalty Quest**: A generated "Survival Quest" (e.g., 50 Pushups) to clear the penalty status.
 
-### 7. Vacation Mode (System Freeze) 🌴
-- **Emergency Suspension**: Freeze the system to stop daily quest timers and avoid penalties while away.
-- **The Price of Peace**: Every full week spent on vacation reduces all stats by **1 point** upon return.
-- **Monthly Limit**: Highly restricted usage—only one vacation activation permitted per calendar month.
+### 7. Vacation Mode 🌴
+- **Penalty Shield**: Pick 1 to 30 days. Dailies reset, streaks grow and quests pay as normal, but a day with dailies left undone doesn't count against you.
+- **The Price of Peace**: Every full week spent on vacation reduces all stats by **1 point** upon return (high VIT softens it).
+- **Cooldown**: The next vacation opens 30 days after the last one ended.
+
+### 8. Being Ill 🌡️
+- **One Tap**: Declare it with I'M ILL on the dashboard and end it with I'M BETTER. The same protection as a vacation, with no length to pick, no cooldown and no stat cost. The day you get better is covered too.
+- **XP Boost**: Quests, dailies and focus you still finish pay **+50% XP** for the first 7 days, and being Tired doesn't cut your XP. The boost is available again 30 days after it started. League points stay on base XP.
+- **Hardcore**: Declaring an illness ends a Hardcore run early, without its finish reward.
 
 ---
 

@@ -414,10 +414,10 @@
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0,188,212,0.06);
+    background: rgb(var(--hud) / 0.06);
     z-index: 50;
     pointer-events: none;
-    border: 10px solid rgba(0,188,212,0.2);
+    border: 10px solid rgb(var(--hud) / 0.2);
     box-sizing: border-box;
 }
 
@@ -832,7 +832,7 @@
 .vacation-panel.vacation-panel {
     max-width: 450px;
     background: rgba(0,20,30,0.95);
-    border: 1px solid #00bcd4;
+    border: 1px solid rgb(var(--hud));
 }
 
 .vacation-title.vacation-title {
@@ -841,7 +841,7 @@
 
 .vacation-divider.vacation-divider {
     height: 2px;
-    background: linear-gradient(90deg, transparent, #00bcd4, transparent);
+    background: linear-gradient(90deg, transparent, rgb(var(--hud)), transparent);
     margin: 10px auto;
     width: 80%;
 }
@@ -855,7 +855,7 @@
 
 .vacation-slider.vacation-slider {
     width: 100%;
-    accent-color: #00bcd4;
+    accent-color: rgb(var(--hud));
     cursor: pointer;
 }
 
@@ -863,7 +863,7 @@
     font-size: 0.9em;
     line-height: 1.4;
     color: #aaa;
-    border-left: 2px solid #00bcd4;
+    border-left: 2px solid rgb(var(--hud));
     padding-left: 10px;
 }
 
@@ -1305,7 +1305,7 @@
 }
 
 .vacation-last-day strong {
-    color: #00bcd4;
+    color: rgb(var(--hud));
 }
 
 /* Penalty Zone on phones: one box instead of two nested ones, tighter type and spacing, so the
@@ -1375,7 +1375,87 @@
     margin-bottom: 6px;
 }
 
-/* Vacation: one panel docked at the bottom of the screen (a bottom sheet on phones) */
+/* Vacation and illness: one panel docked at the bottom of the screen (a bottom sheet on phones) */
+:root {
+    --hud: 0 188 212;
+    --hud-soft: #80deea;
+}
+
+.ill-frame,
+.ill-hud,
+.ill-panel {
+    --hud: 61 220 151;
+    --hud-soft: #a7f3d0;
+}
+
+.ill-hud.ill-hud,
+.ill-panel.ill-panel {
+    background: #04160f;
+}
+
+.ill-title.ill-title {
+    color: rgb(var(--hud));
+}
+
+.ill-panel .btn-vacation-start.btn-vacation-start {
+    background: linear-gradient(45deg, #2bbd80, #15803d);
+}
+
+.ill-hud .vh-count {
+    margin-bottom: 2px;
+}
+
+.ill-hud .vh-resume {
+    margin-top: 12px;
+}
+
+.cmd-ill.cmd-ill {
+    background: rgba(61, 220, 151, 0.1);
+    border: 1px solid #3ddc97;
+    color: #3ddc97;
+}
+
+.ill-rules {
+    list-style: none;
+    margin: 0 0 20px;
+    padding: 0;
+    text-align: left;
+}
+
+.ill-rules li {
+    display: flex;
+    gap: 12px;
+    padding: 10px 0;
+    color: #bbb;
+    font-size: 0.9rem;
+    line-height: 1.45;
+}
+
+.ill-rules li + li {
+    border-top: 1px solid rgb(var(--hud) / 0.15);
+}
+
+.ill-rules .icon {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    margin-top: 1px;
+    color: rgb(var(--hud));
+}
+
+.ill-rules strong {
+    color: #fff;
+}
+
+.ill-rules .ill-warning .icon,
+.ill-rules .ill-warning strong {
+    color: #ff6b6b;
+}
+
+.ill-mode-body {
+    padding-bottom: 210px;
+}
+
 .vacation-mode-body {
     padding-bottom: 300px;   /* the page can still scroll out from under the panel */
 }
@@ -1390,9 +1470,9 @@
     box-sizing: border-box;
     padding: 18px 20px 16px;
     background: #02121a;
-    border: 1px solid rgba(0, 188, 212, 0.6);
+    border: 1px solid rgb(var(--hud) / 0.6);
     border-radius: 12px;
-    box-shadow: 0 0 30px rgba(0, 188, 212, 0.25), 0 10px 40px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 0 30px rgb(var(--hud) / 0.25), 0 10px 40px rgba(0, 0, 0, 0.6);
     color: #e0f7fa;
     text-align: center;
 }
@@ -1405,7 +1485,7 @@
     font-family: var(--font-heading);
     font-size: 0.8rem;
     letter-spacing: 4px;
-    color: #00bcd4;
+    color: rgb(var(--hud));
 }
 
 .vh-head .icon {
@@ -1426,14 +1506,14 @@
     font-size: 2.6rem;
     line-height: 1;
     color: #fff;
-    text-shadow: 0 0 18px rgba(0, 188, 212, 0.6);
+    text-shadow: 0 0 18px rgb(var(--hud) / 0.6);
 }
 
 .vh-unit {
     font-family: var(--font-heading);
     font-size: 0.8rem;
     letter-spacing: 3px;
-    color: #80deea;
+    color: var(--hud-soft);
 }
 
 .vh-bar {
@@ -1460,8 +1540,8 @@
 
 .vh-dates > div {
     padding: 8px;
-    background: rgba(0, 188, 212, 0.07);
-    border: 1px solid rgba(0, 188, 212, 0.2);
+    background: rgb(var(--hud) / 0.07);
+    border: 1px solid rgb(var(--hud) / 0.2);
     border-radius: 8px;
 }
 
@@ -1469,7 +1549,7 @@
     display: block;
     font-size: 0.65rem;
     letter-spacing: 2px;
-    color: #80deea;
+    color: var(--hud-soft);
     margin-bottom: 2px;
 }
 
@@ -1482,8 +1562,8 @@
     width: 100%;
     padding: 10px;
     background: transparent;
-    color: #80deea;
-    border: 1px solid rgba(0, 188, 212, 0.45);
+    color: var(--hud-soft);
+    border: 1px solid rgb(var(--hud) / 0.45);
     border-radius: 8px;
     font-family: var(--font-heading);
     letter-spacing: 3px;
@@ -1491,7 +1571,7 @@
 }
 
 .vh-resume:hover {
-    background: rgba(0, 188, 212, 0.15);
+    background: rgb(var(--hud) / 0.15);
     color: #fff;
 }
 
@@ -1508,7 +1588,7 @@
 .vh-sub {
     margin: 4px 0 0;
     font-size: 0.8rem;
-    color: #80deea;
+    color: var(--hud-soft);
 }
 
 /* Vacation picker: the last vacation, and the cooldown before the next one */
@@ -1524,7 +1604,7 @@
 .vacation-cooldown small {
     font-size: 0.65rem;
     letter-spacing: 2px;
-    color: #80deea;
+    color: var(--hud-soft);
 }
 
 .vacation-history small,
@@ -1543,16 +1623,16 @@
     gap: 14px;
     margin-bottom: 16px;
     padding: 16px;
-    border: 1px solid rgba(0, 188, 212, 0.5);
+    border: 1px solid rgb(var(--hud) / 0.5);
     border-radius: 8px;
-    background: rgba(0, 188, 212, 0.08);
+    background: rgb(var(--hud) / 0.08);
 }
 
 .vacation-cooldown > .icon {
     flex-shrink: 0;
     width: 28px;
     height: 28px;
-    color: #00bcd4;
+    color: rgb(var(--hud));
 }
 
 .vacation-cooldown small,

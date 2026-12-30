@@ -8,7 +8,8 @@ CONDITION_TIRED = "TIRED"
 CONDITION_XP_MULTIPLIERS = {CONDITION_WELL_RESTED: 1.10, CONDITION_TIRED: 0.5}
 
 def condition_xp_multiplier(player):
-    return CONDITION_XP_MULTIPLIERS.get((player.condition or '').upper(), 1.0)
+    multiplier = CONDITION_XP_MULTIPLIERS.get((player.condition or '').upper(), 1.0)
+    return max(1.0, multiplier) if player.is_ill else multiplier  # sleeping badly while ill isn't punished
 
 def recover_condition(player):
     """'Full recovery' (level up / daily bonus) clears fatigue but keeps a Well Rested buff."""
@@ -101,13 +102,14 @@ def active_title_buff(player):
     return _TITLE_BUFFS.get(title.name, {}) if title else {}
 
 def xp_multiplier(player):
-    """Sleep condition x equipped title XP bonus x Hardcore bonus."""
+    """Sleep condition x equipped title XP bonus x Hardcore bonus x item set x ascensions x illness."""
+    from app.illness import xp_bonus as illness_xp_bonus
     from app.loot import set_xp_bonus
     from app.progression import ASCENSION_XP_BONUS
     hardcore = 1 + hardcore_xp_bonus(player)
     ascension = 1 + ASCENSION_XP_BONUS * (getattr(player, 'ascensions', 0) or 0)
     return (condition_xp_multiplier(player) * (1 + active_title_buff(player).get('xp', 0)) * hardcore
-            * (1 + set_xp_bonus(player)) * ascension)
+            * (1 + set_xp_bonus(player)) * ascension * (1 + illness_xp_bonus(player)))
 
 def coin_multiplier(player):
     return 1 + active_title_buff(player).get('coins', 0)
@@ -514,12 +516,15 @@ def set_hardcore(player, enabled, days=None, now=None):
             return False, "Clear the Penalty Zone before entering Hardcore mode."
         if player.is_on_vacation:
             return False, "End your vacation before entering Hardcore mode."
+        if player.is_ill:
+            return False, "Get better before entering Hardcore mode."
         player.hardcore, player.hardcore_since = True, now
         player.hardcore_days, player.hardcore_until = days, now + timedelta(days=days)
         db.session.commit()
         bonus = int(HARDCORE_RUNS[days][0] * 100)
         return True, (f"💀 HARDCORE MODE ENGAGED FOR {days} DAYS. +{bonus}% XP. A failed penalty now costs a level. "
-                      f"There is no way out until {player.hardcore_until.astimezone(player_tz(player)).strftime('%d %b, %H:%M')}.")
+                      f"You're locked in until {player.hardcore_until.astimezone(player_tz(player)).strftime('%d %b, %H:%M')}: "
+                      "only being ill ends it sooner, without the finish reward.")
     if not player.hardcore:
         return False, "Hardcore mode is not active."
     if player.hardcore_until and now < _utc(player.hardcore_until):
@@ -528,6 +533,14 @@ def set_hardcore(player, enabled, days=None, now=None):
     _clear_hardcore(player)
     db.session.commit()
     return True, "Hardcore mode disabled."
+
+
+def end_hardcore_run(player):
+    """Stop a run before its time, with no reward. True if there was one. The caller commits."""
+    if not player.hardcore:
+        return False
+    _clear_hardcore(player)
+    return True
 
 
 def _clear_hardcore(player):
@@ -893,6 +906,7 @@ def check_daily_reset(player):
         from sqlalchemy.orm.attributes import set_committed_value
         set_committed_value(player, 'last_daily_reset', player.last_daily_reset.replace(tzinfo=timezone.utc))
     
+    from app import illness  # days the player was ill are forgiven the same way
     # Days the database itself was down (see app/outages.py): forgiven like vacation days
     from app.outages import OUTAGE_WINDOW, outage_days
     down_days, forgiven_outage_days = set(), 0
@@ -935,13 +949,18 @@ def check_daily_reset(player):
         # Loop 2 (Jan 2->3): Dailies are now False (reset in Loop 1). Failure.
         
         success = (total_dailies == 0) or (completed_dailies == total_dailies)
-        closed_day = player.last_daily_reset.astimezone(tz).date()
+        # Its game day: a last visit at 00:30 still belongs to the day before
+        closed_day = get_latest_daily_reset_time(player.last_daily_reset, tz).date()
         from app.rest_day import is_rest_day
         rest_skip = not success and is_rest_day(player, closed_day)  # rest day: dailies were optional
-        vacation_skip = (not success and not rest_skip and vacation_span is not None
-                         and vacation_span[0] <= closed_day <= vacation_span[1])
-        outage_skip = not success and not rest_skip and not vacation_skip and closed_day in down_days
-        if total_dailies and not rest_skip and not vacation_skip and not outage_skip:  # an unfinished rest day is not a missed day
+        away = None  # on vacation or ill: nothing missed that day counts
+        if not success and not rest_skip:
+            if vacation_span is not None and vacation_span[0] <= closed_day <= vacation_span[1]:
+                away = 'VACATION'
+            elif illness.covers(player, closed_day):
+                away = 'ILL'
+        outage_skip = not success and not rest_skip and not away and closed_day in down_days
+        if total_dailies and not rest_skip and not away and not outage_skip:  # an unfinished rest day is not a missed day
             from app.league import record
             record(player, 'daily_result', success=success, when=player.last_daily_reset)
         
@@ -959,8 +978,8 @@ def check_daily_reset(player):
                                 f"Your {player.current_streak}-day streak is safe.")
             else:
                 messages.append(f"REST DAY: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
-        elif vacation_skip:
-            messages.append(f"VACATION: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
+        elif away:
+            messages.append(f"{away}: {completed_dailies}/{total_dailies} dailies done, nothing held against you.")
         elif outage_skip:
             forgiven_outage_days += 1
         elif not success and vanished:
@@ -1531,6 +1550,8 @@ def start_vacation(player, days):
 
     if player.is_on_vacation:
         return False, "You're already on vacation."
+    if player.is_ill:
+        return False, "You're marked as ill, so missed dailies already don't count. Save your vacation for when you're better."
     available = next_vacation_at(player)
     if available and now < available:
         return False, (f"VACATION ON COOLDOWN: the next one is available on "
@@ -1704,13 +1725,15 @@ def send_due_reminders(app_instance, now=None):
     Scheduled Job (every 5 minutes): at each player's own reminder time (in their timezone),
     if dailies are unfinished, send one reminder per game day (inbox + push).
     """
+    from app.illness import covers
     from app.league import record
     from app.models import ActivityEvent
+    from app.rest_day import game_today
     with app_instance.app_context():
         now = now or datetime.now(timezone.utc)
         sent = 0
         for player in Player.query.filter_by(setup_complete=True).all():
-            if player.is_on_vacation:
+            if player.is_on_vacation or covers(player, game_today(player, now)):
                 continue
             due = reminder_due_at(player, now)
             if due is None or now < due:

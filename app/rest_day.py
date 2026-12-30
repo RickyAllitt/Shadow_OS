@@ -59,6 +59,9 @@ def take_today(player, now=None):
     if player.is_on_vacation:
         return False, "You're on vacation: missed dailies already don't count against you. Keep your rest day."
     today = game_today(player, now)
+    from app.illness import covers
+    if covers(player, today):
+        return False, "You're covered while ill: today's dailies are already optional. Keep your rest day."
     current = rest_day_for_week(player, today)
     if current == today:
         return False, "Today is already your rest day."

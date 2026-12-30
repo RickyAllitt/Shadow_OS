@@ -346,6 +346,10 @@ def _run_schema_upgrades():
     _add_column('player', 'skill_target_until', 'DATETIME')
     # When the last vacation ended: the next one is 30 days later
     _add_column('player', 'last_vacation_end', 'DATETIME')
+    # Being ill: protected days and the XP boost
+    _add_column('player', 'ill_since', 'DATE')
+    _add_column('player', 'ill_until', 'DATE')
+    _add_column('player', 'ill_boost_since', 'DATE')
     # Password changes sign out every other device
     _add_column('player', 'session_version', 'INTEGER DEFAULT 0')
     _normalize_conditions()

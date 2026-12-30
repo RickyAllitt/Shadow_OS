@@ -41,7 +41,7 @@
 </header>
 
 <div class="dash-stack">
-<div class="dashboard-grid {% if player.is_on_vacation %}vacation-mode-body{% endif %}">
+<div class="dashboard-grid {% if player.is_on_vacation %}vacation-mode-body{% elif player.is_ill %}ill-mode-body{% endif %}">
     <!-- Sidebar -->
     <div class="u-flex u-flex-column u-gap-20">
         <div class="panel inventory-section u-padding-15">
@@ -91,6 +91,13 @@
                 </div>
                 {% endif %}
 
+                {% if player.is_ill %}
+                <div class="tooltip">
+                    {{ icon('thermometer', 'icon-heal') }}
+                    <span class="tooltiptext">ILL: missed dailies don't count against you{% if illness.boost_days %}, and what you finish pays {{ illness.boost }} XP{% endif %}.</span>
+                </div>
+                {% endif %}
+
                 {% if player.condition == 'WELL RESTED' %}
                 <div class="tooltip">
                     {{ icon('zap', 'icon-gold icon-glow') }}
@@ -99,7 +106,7 @@
                 {% elif player.condition == 'TIRED' %}
                 <div class="tooltip">
                     {{ icon('battery-low', 'icon-fire') }}
-                    <span class="tooltiptext">TIRED: -50% XP Gain. Log 7.5h+ sleep or use an Elixir of Life.</span>
+                    <span class="tooltiptext">{% if player.is_ill %}TIRED: doesn't cut your XP while you're ill.{% else %}TIRED: -50% XP Gain. Log 7.5h+ sleep or use an Elixir of Life.{% endif %}</span>
                 </div>
                 {% endif %}
 
@@ -382,8 +389,9 @@
                 <a href="{{ url_for('main.analytics') }}" class="btn-action u-text-decoration-none cmd-analytics">ANALYTICS</a>
 
                 <a href="{{ url_for('main.weekly_report') }}" class="btn-action u-text-decoration-none cmd-report">REPORT</a>
-                {% if not player.is_on_vacation %}
+                {% if not player.is_on_vacation and not player.is_ill %}
                 <button onclick="document.getElementById('vacationModal').style.display='flex'" class="btn-action cmd-vacation">VACATION</button>
+                <button onclick="document.getElementById('illnessModal').style.display='flex'" class="btn-action cmd-ill">I'M ILL</button>
                 {% endif %}
             </div>
         </section>
@@ -420,7 +428,10 @@
             {% if rest.today %}
             <div class="rest-banner">{{ icon('tree-palm') }} <strong>REST DAY</strong> · Dailies are optional today. Finished ones
                 still pay; missed ones don't count against you.</div>
-            {% elif rest.can_take and not player.is_on_vacation %}{# vacation days are covered already #}
+            {% elif illness.covered and not player.is_ill and not player.is_on_vacation %}{# the day they got better #}
+            <div class="rest-banner">{{ icon('thermometer') }} <strong>RECOVERED</strong> · Dailies are still optional today.
+                Normal rules return at the next reset.</div>
+            {% elif rest.can_take and not player.is_on_vacation and not player.is_ill %}{# those days are covered already #}
             <form method="POST" action="{{ url_for('main.rest_today') }}" class="rest-take"
                 onsubmit="return confirm('Use this week\'s rest day today? You get one per week.');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -777,6 +788,39 @@
     </div>
 </div>
 
+{% if not player.is_ill and not player.is_on_vacation %}
+<div id="illnessModal" class="modal-overlay">
+    <div class="panel modal-content vacation-panel ill-panel">
+        <div class="u-text-center u-mb-20">
+            <h2 class="vacation-title ill-title">ILLNESS PROTOCOL</h2>
+        </div>
+        <ul class="ill-rules">
+            {% if player.hardcore %}
+            {% set hc_left = hardcore_days_left(player) %}
+            <li class="ill-warning">{{ icon('skull') }} <span><strong>This ends your Hardcore run</strong>{% if hc_left %}, with
+                {{ hc_left }} day{{ 's' if hc_left != 1 }} to go{% endif %}. You lose the finish reward and the run's XP bonus.</span></li>
+            {% endif %}
+            <li>{{ icon('shield') }} <span><strong>You're protected</strong> from today until you say you're better. Dailies you
+                miss cost nothing: no lost streak, debuff or Penalty Zone.</span></li>
+            {% if illness.boost_days %}
+            <li>{{ icon('zap') }} <span><strong>{{ illness.boost }} XP</strong> on quests, dailies and focus you still finish, for
+                {{ illness.boost_days }} day{{ 's' if illness.boost_days != 1 }}. The boost is back 30 days after it starts.</span></li>
+            {% else %}
+            <li>{{ icon('hourglass') }} <span><strong>No XP boost this time:</strong> you had it recently. It's back on
+                {{ illness.recharges }}.</span></li>
+            {% endif %}
+            <li>{{ icon('check') }} <span><strong>No {{ 'other ' if player.hardcore }}cost.</strong> You don't lose stats, and it doesn't use up your vacation.</span></li>
+        </ul>
+        <form action="{{ url_for('main.start_illness_route') }}" method="POST" class="u-flex u-gap-10">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="button" class="btn-cancel"
+                onclick="document.getElementById('illnessModal').style.display='none'">CANCEL</button>
+            <button type="submit" class="btn-complete u-width-100 btn-vacation-start">{{ "END RUN, I'M ILL" if player.hardcore else "I'M ILL" }}</button>
+        </form>
+    </div>
+</div>
+{% endif %}
+
 {% include 'components/title_modal.html' %}
 {% include 'components/add_quest_modal.html' %}
 
@@ -834,6 +878,24 @@
         onsubmit="return confirm('End your vacation now? The next one opens 30 days from today.')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="vh-resume">RESUME EARLY</button>
+    </form>
+</div>
+{% elif player.is_ill %}
+<div class="vacation-overlay vacation-frame ill-frame"></div>
+<div class="vacation-hud ill-hud" role="status">
+    <div class="vh-head">{{ icon('thermometer') }} ILL · DAY {{ illness.day }}</div>
+    {% if illness.boost_days %}
+    <div class="vh-count">
+        <span class="vh-num">{{ illness.boost }}</span><span class="vh-unit">XP</span>
+    </div>
+    <p class="vh-sub">{% if illness.boost_days == 1 %}Last day of the boost{% else %}{{ illness.boost_days }} days of boost left{% endif %}
+        · missed dailies don't count</p>
+    {% else %}
+    <p class="vh-sub">XP boost used up · missed dailies don't count</p>
+    {% endif %}
+    <form action="{{ url_for('main.end_illness_route') }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="vh-resume">I'M BETTER</button>
     </form>
 </div>
 {% endif %}

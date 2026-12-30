@@ -80,6 +80,17 @@ def evolution_flash(player):
 
 bp = Blueprint('main', __name__)
 
+def _close_finished_days():
+    """Judge any day that ended since the last visit, pay a Hardcore run that did, and say how it went."""
+    reset_occurred, msgs = check_daily_reset(current_user) or (False, [])
+    if reset_occurred:
+        flash("DAILY RESET: Daily quests have been refreshed.", "system_popup")
+        for msg in msgs:
+            flash(msg, "system_popup")
+    from app.services import check_hardcore_end
+    for msg in check_hardcore_end(current_user):   # after the reset, so the run's last day is judged in Hardcore
+        flash(msg, "system_popup")
+
 @bp.route('/')
 @login_required
 def dashboard():
@@ -88,14 +99,7 @@ def dashboard():
         flash(f"WEEKLY RESET: Gold halved ({before:,} → {current_user.gold:,} G)." if before is not None
               else "WEEKLY RESET: Gold halved.", "system_popup")
     
-    reset_occurred, msgs = check_daily_reset(current_user)
-    if reset_occurred:
-        flash("DAILY RESET: Daily quests have been refreshed.", "system_popup")
-        for msg in msgs:
-            flash(msg, "system_popup")
-    from app.services import check_hardcore_end
-    for msg in check_hardcore_end(current_user):   # after the reset, so the run's last day is judged in Hardcore
-        flash(msg, "system_popup")
+    _close_finished_days()
 
     player = current_user
 
@@ -159,12 +163,12 @@ def dashboard():
                            skill=skill,
                            skill_targets=(progression.eligible_targets(player, quests=open_quests)
                                           if skill and skill['line'] == 'Assassin' and skill['ready'] else []),
-                           rest=rest_day.status(player),
+                           rest=rest_day.status(player), illness=illness.status(player),
                            road=progression.next_milestone(player),
                            gate_cards=gate_cards, shadow_info=shadow_info(player, quests))
 
 from app.ai_guardian import TheArchitect
-from app import progression, rest_day
+from app import illness, progression, rest_day
 from app.league import claim_rank, daily_rank
 
 @bp.route('/add_quest', methods=['POST'])
@@ -296,7 +300,7 @@ def complete_quest(id):
     if quest.rank == 'S' and not quest.is_daily and not quest.is_penalty:
         parts.append("INSTANT LEVEL UP")
     elif xp_gain > 0:
-        parts.append(f"+{xp_gain} XP")
+        parts.append(f"+{xp_gain} XP{illness.xp_note(player)}")
     if getattr(player, 'debt_paid', 0):
         parts.append(f"{player.debt_paid} XP to debt ({player.xp_debt:,} left)" if player.xp_debt
                      else f"{player.debt_paid} XP to debt (DEBT CLEARED)")
@@ -1630,7 +1634,7 @@ def focus_complete():
     for name in getattr(current_user, 'new_titles', []):
         flash(f"TITLE UNLOCKED: {name}", "system_popup")
 
-    msg = f"FOCUS COMPLETE: {minutes}m. +{coins} Coins, +{xp} XP."
+    msg = f"FOCUS COMPLETE: {minutes}m. +{coins} Coins, +{xp} XP{illness.xp_note(current_user)}."
     if insight:
         msg += f" (INSIGHT +{insight} XP)"
     if getattr(current_user, 'debt_paid', 0):
@@ -1719,6 +1723,22 @@ def end_vacation_route():
         flash(msg, "system_popup")
     else:
         flash(msg, "error")
+    return redirect(url_for('main.dashboard'))
+
+@bp.route('/illness/start', methods=['POST'])
+@login_required
+def start_illness_route():
+    _close_finished_days()
+    _, msg = illness.declare(current_user)
+    flash(msg, "system_popup")
+    return redirect(url_for('main.dashboard'))
+
+@bp.route('/illness/end', methods=['POST'])
+@login_required
+def end_illness_route():
+    _close_finished_days()
+    ok, msg = illness.recover(current_user)
+    flash(msg, "system_popup" if ok else "error")
     return redirect(url_for('main.dashboard'))
 
 # --- NOTIFICATION API ---

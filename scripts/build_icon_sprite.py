@@ -18,7 +18,7 @@ ICONS = [
     # quests & time
     'zap', 'pencil', 'x', 'check', 'calendar', 'hourglass', 'ruler', 'alarm-clock', 'brain',
     # condition & equipment
-    'tree-palm', 'battery-low', 'tag', 'moon', 'hard-hat', 'shirt', 'gem',
+    'tree-palm', 'thermometer', 'battery-low', 'tag', 'moon', 'hard-hat', 'shirt', 'gem',
     # navigation & settings
     'bell', 'settings', 'power', 'globe', 'triangle-alert', 'sparkles',
 ]

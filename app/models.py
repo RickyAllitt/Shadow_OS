@@ -85,7 +85,11 @@ class Player(UserMixin, db.Model):
             return None
         from app.services import title_catalog
         return next((t for t in title_catalog() if t.id == self.current_title_id), None)
-    
+
+    @property
+    def is_ill(self):
+        return self.ill_since is not None and self.ill_until is None
+
     # --- ECONOMY (The Reward) ---
     gold = db.Column(db.Integer, default=0) 
     coins = db.Column(db.Integer, default=0) # Permanent
@@ -153,6 +157,11 @@ class Player(UserMixin, db.Model):
     last_vacation_date = db.Column(db.DateTime, nullable=True)   # when the last one started
     last_vacation_end = db.Column(db.DateTime, nullable=True)    # when it ended: 30-day cooldown from here
     vacation_count = db.Column(db.Integer, default=0)
+
+    # --- ILLNESS (see app/illness.py): game days in the player's own time ---
+    ill_since = db.Column(db.Date, nullable=True)        # first day of the latest illness
+    ill_until = db.Column(db.Date, nullable=True)        # its last day; None while still ill
+    ill_boost_since = db.Column(db.Date, nullable=True)  # when the XP boost last started (7 days, back after 30)
 
     # --- LOCALE & REMINDERS ---
     timezone = db.Column(db.String(50), default='Europe/Madrid')  # IANA name; daily reset is 01:00 local
