@@ -39,12 +39,8 @@ def init_database():
                 if database_is_set_up():
                     db.engine.dispose()   # see below: never share a connection with a forked worker
                     return
-                try:
-                    create_tables()  # create_all, tolerant of users without the REFERENCES privilege
-                    run_schema_upgrades()
-                except SchemaPermissionError as exc:
-                    print("\n" + "=" * 78 + f"\n>> SCHEMA UPDATE NEEDED: {exc}\n" + "=" * 78 + "\n", flush=True)
-                    raise SystemExit(1)
+                create_tables()  # create_all, tolerant of users without the REFERENCES privilege
+                run_schema_upgrades()
                 seed_database()
                 mark_database_set_up()
                 # Close the startup connections: gunicorn may fork workers from this process, and a
@@ -78,6 +74,10 @@ def prepare_database():
     init_database() once the database accepts connections. With the quota used up the app still starts
     (pages say the database is unavailable) and tries again with the first request of each minute, so
     a deploy or restart during an outage works and the app recovers by itself.
+
+    The same goes for an upgrade this database user isn't allowed to make. Exiting then made gunicorn
+    restart the worker twice a second for as long as it took: every request hung (the cron that wakes
+    the app included) and the restarts kept the database awake.
     """
     global _database_ready, _next_try
     if _database_ready or time.monotonic() < _next_try:
@@ -86,7 +86,15 @@ def prepare_database():
     if database_quota_used_up():
         print(">> DATABASE: usage quota used up, connections refused. Starting without it; will retry.", flush=True)
         return
-    init_database()
+    try:
+        init_database()
+    except SchemaPermissionError as exc:
+        print("\n" + "=" * 78 + f"\n>> SCHEMA UPDATE NEEDED: {exc}\n>> The app runs meanwhile, but pages that need "
+              "the update will say the database is down. It looks again every minute.\n" + "=" * 78 + "\n", flush=True)
+        with app.app_context():
+            db.session.remove()
+            db.engine.dispose()   # never share a connection with a forked worker
+        return
     _database_ready = True
 
 

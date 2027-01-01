@@ -98,7 +98,16 @@
 /* PENALTY UI ENHANCEMENTS */
 .system-lockdown-overlay {
     background: radial-gradient(circle, rgb(20, 0, 0) 0%, rgb(0, 0, 0) 100%) !important;
+}
+
+/* The red frame. Phones have rounded corners and a home bar: a frame at the very edge of the screen is cut
+   off there, so it stays inside the safe area. */
+.penalty-screen::before {
+    content: '';
+    position: fixed;
+    inset: var(--frame-top) var(--frame-side) var(--frame-bottom);
     border: 5px solid var(--color-danger);
+    pointer-events: none;
 }
 
 .penalty-quest-card {
@@ -422,6 +431,9 @@
 }
 
 .penalty-screen.penalty-screen {
+    --frame-top: env(safe-area-inset-top, 0px);
+    --frame-side: 0px;
+    --frame-bottom: env(safe-area-inset-bottom, 0px);
     position: fixed;
     top: 0;
     left: 0;
@@ -1312,8 +1324,14 @@
    whole screen fits without the quest title breaking across lines. */
 @media (max-width: 600px) {
     .penalty-screen.penalty-screen {
-        padding: 24px 16px;
+        --frame-top: max(8px, env(safe-area-inset-top, 0px));
+        --frame-side: 8px;
+        --frame-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+        padding: calc(var(--frame-top) + 20px) 24px calc(var(--frame-bottom) + 20px);
+    }
+    .penalty-screen::before {
         border-width: 3px;
+        border-radius: 14px;
     }
     .penalty-title.penalty-title {
         font-size: 2.1rem !important;

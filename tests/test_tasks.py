@@ -149,6 +149,21 @@ def test_ticks_leave_the_database_asleep_until_something_is_due(app, queries, tm
     assert set(tasks.tick(app)) >= tasks.SLOW_TASKS             # the hourly round
 
 
+def test_cron_pings_keep_the_host_awake_without_touching_the_database(app, client, queries, tmp_path, monkeypatch):
+    """The cron may run all night: only a tick with something due may wake the database."""
+    monkeypatch.setenv('CRON_SECRET', 's3cret-value')
+    ping = lambda: client.post('/tasks/run', headers={'X-Cron-Secret': 's3cret-value'})
+    monkeypatch.setenv('QUIET_HOURS', '0-24')                    # night
+    for _ in range(3):
+        assert ping().get_json() == {'ok': True, 'results': {}}
+    assert client.get('/login').status_code == 200 and queries == []
+    monkeypatch.setenv('QUIET_HOURS', '')                        # morning: the first one catches up
+    assert ping().get_json()['results'] and queries
+    queries.clear(); _age(tmp_path, 'tick', 5)
+    tasks._touch('next_reminder', time.time() + 3600)
+    assert ping().get_json()['results'] == {} and queries == []  # and then it's quiet until something is due
+
+
 def test_reminders_are_planned_and_still_on_time(app, queries, tmp_path):
     p = player(timezone='Europe/Madrid', reminder_time='21:00')
     db.session.add(Quest(title='Read', player_id=p.id, is_daily=True)); db.session.commit()

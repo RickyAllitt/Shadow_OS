@@ -141,6 +141,35 @@ with run.app.app_context(): print(RewardItem.query.count() > 0)
     assert lines == ['False 200 302', '503 True', 'False', 'True', 'True'], r.stdout + r.stderr
 
 
+def test_app_starts_without_permission_to_upgrade_and_recovers(tmp_path):
+    """It used to exit, so gunicorn restarted it over and over and every request hung (1 January 2027)."""
+    code = '''
+import app.schema_upgrades as u
+real, allowed = u.run_schema_upgrades, [False]
+def upgrade():
+    if not allowed[0]: raise u.SchemaPermissionError("ALTER command denied")
+    real()
+u.run_schema_upgrades = upgrade
+import run
+c = run.app.test_client()
+print(run._database_ready, c.get('/login').status_code)
+with run.app.app_context():     # a column this version needs is missing
+    run.db.session.execute(run.db.text('ALTER TABLE player DROP COLUMN ill_since')); run.db.session.commit()
+with c.session_transaction() as s: s['_user_id'] = '1'
+r = c.get('/'); print(r.status_code, b'SYSTEM DOWN' in r.data)
+allowed[0] = True                                    # the owner ran the SQL
+run._next_try = 0; c.get('/login'); print(run._database_ready)
+with c.session_transaction() as s: s['_user_id'] = '1'
+print(c.get('/').status_code)                        # no such player: off to the login page, no longer down
+'''
+    env = dict(os.environ, DATABASE_URL=f'sqlite:///{tmp_path}/x.db', SECRET_KEY='x', SCHEDULER_ENABLED='0')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60, env=env, cwd=root)
+    assert 'SCHEMA UPDATE NEEDED: ALTER command denied' in r.stdout
+    lines = [l for l in r.stdout.splitlines() if l in ('True', 'False') or l[:1].isdigit() or l.startswith('False 2')]
+    assert lines == ['False 200', '503 True', 'True', '302'], r.stdout + r.stderr
+
+
 def test_other_connection_errors_still_stop_the_start(tmp_path):
     env = dict(os.environ, DATABASE_URL=f'sqlite:///{tmp_path}/missing/x.db', SECRET_KEY='x', SCHEDULER_ENABLED='0')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

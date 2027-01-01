@@ -175,8 +175,10 @@ The system is architected with security-first principles to ensure data integrit
 - **Free hosts that sleep (e.g. Render free):** nothing runs while the app is asleep. Set `CRON_SECRET` and point a free cron service (e.g. [cron-job.org](https://cron-job.org)) at your app every 5-10 minutes:
   - URL: `https://<your-app>/tasks/run`, method `POST`
   - Header: `X-Cron-Secret: <your CRON_SECRET>` (never put the secret in the URL)
-  - Skip the quiet hours there too (hours 0 and 7-23, Europe/Madrid), so the host can sleep at night.
-  - This also keeps a free Render service awake. One service running all month uses ~730 of Render's 750 free instance hours.
+  - Run it day and night. This is what keeps a free Render service awake (it sleeps after 15 minutes without a visit, and waking takes about a minute). Pings don't wake the database unless something is due, and never in the quiet hours.
+  - One service awake all month uses 720-744 of the 750 free instance hours Render gives a whole workspace. With a second free service there, skip some night hours, or Render suspends both until the next month.
+  - The first ping after a sleep usually shows as failed: cron-job.org waits 30 seconds, less than waking takes. It still wakes the app.
+- **Database user without ALTER/CREATE rights:** run the new file in `scripts/sql/` as the database owner *before* deploying. If it's forgotten, the app still runs, pages that need the update say the database is down, and it recovers by itself within a minute of the SQL being run.
 
 ### Updating dependencies
 `requirements.in` lists what the app uses; `requirements.txt` is generated from it, with exact versions and checksums.

@@ -59,6 +59,17 @@ def test_installed_app_uses_solid_status_bar():
     assert 'name="apple-mobile-web-app-status-bar-style" content="black"' in layout
 
 
+def test_penalty_frame_stays_inside_the_safe_area():
+    """Drawn at the edge of the screen, its bottom was cut off by the iPhone's rounded corners."""
+    css = (CSS / 'dashboard.css').read_text()
+    frame = css[css.index('.penalty-screen::before {'):]
+    frame = frame[:frame.index('}')]
+    assert 'inset: var(--frame-top) var(--frame-side) var(--frame-bottom)' in frame and 'border:' in frame
+    assert '--frame-bottom: max(8px, env(safe-area-inset-bottom, 0px))' in css
+    lockdown = css[css.index('.system-lockdown-overlay {'):]
+    assert 'border' not in lockdown[:lockdown.index('}')]
+
+
 def test_form_fields_never_trigger_ios_zoom():
     """iOS Safari zooms in on focus when a field's font is under 16px (the login page did)."""
     css = (CSS / 'style.css').read_text()
